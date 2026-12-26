@@ -3,3 +3,7 @@ requests
 google-genai
 atproto
 Pillow
+pilmoji
+moviepy
+google-api-python-client
+google-auth-oauthlib
