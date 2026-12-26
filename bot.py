@@ -12,7 +12,7 @@ import feedparser
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 from pilmoji import Pilmoji
 from pilmoji.source import Twemoji
-from moviepy.editor import ImageClip
+from moviepy import ImageClip
 from atproto import Client as BskyClient
 from google import genai
 from google.oauth2.credentials import Credentials
