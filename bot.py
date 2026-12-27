@@ -184,9 +184,9 @@ ATURAN KETAT:
 - Gunakan Bahasa Indonesia santai ala player MLBB kekinian.
 """
     resp = gemini.models.generate_content(
-    model="gemini-3.5-flash-lite",
-    contents=prompt,
-)
+        model="gemini-3.5-flash-lite",
+        contents=prompt,
+    )
     raw = resp.text.strip().removeprefix("```json").removesuffix("```").strip()
     return json.loads(raw)
 
