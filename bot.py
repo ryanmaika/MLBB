@@ -109,6 +109,23 @@ def fetch_hero_detail(hero_slug):
     return r.json()
 
 
+def extract_image_url(obj):
+    """Cari URL gambar asli secara otomatis dari field JSON hero."""
+    if not isinstance(obj, dict):
+        return None
+    for key in ["splash_art", "image_url", "portrait", "image", "banner", "icon", "avatar", "head"]:
+        val = obj.get(key)
+        if isinstance(val, str) and val.startswith("http"):
+            return val
+    # Cek jika nested dict (misal {"images": {"portrait": "..."}})
+    for val in obj.values():
+        if isinstance(val, dict):
+            found = extract_image_url(val)
+            if found:
+                return found
+    return None
+
+
 def get_next_unposted_hero(catalog, posted_heroes):
     """Pilih 1 hero yang belum pernah dibedah."""
     candidates = [h for h in catalog if (h.get("name") or "") not in posted_heroes]
@@ -124,7 +141,7 @@ def find_hero_image_from_text(text, catalog):
     for hero in catalog:
         name = hero.get("name", "")
         if name and name.lower() in text_lower:
-            return hero.get("image_url") or hero.get("splash_art")
+            return extract_image_url(hero)
     return None
 
 
@@ -370,19 +387,23 @@ def post_bluesky(text, img_path=None, alt_text="Mobile Legends"):
 
 
 def post_facebook_page(text, img_url=None):
+    base = PROTO + "[graph.facebook.com/v21.0/](https://graph.facebook.com/v21.0/)" + FB_PAGE_ID
     if img_url:
-        url = f"{PROTO}[graph.facebook.com/v21.0/](https://graph.facebook.com/v21.0/){FB_PAGE_ID}/photos"
+        url = base + "/photos"
         payload = {"url": img_url, "caption": text, "access_token": FB_ACCESS_TOKEN}
     else:
-        url = f"{PROTO}[graph.facebook.com/v21.0/](https://graph.facebook.com/v21.0/){FB_PAGE_ID}/feed"
+        url = base + "/feed"
         payload = {"message": text, "access_token": FB_ACCESS_TOKEN}
     r = requests.post(url, data=payload, timeout=15)
+    if not r.ok:
+        print("[Facebook Detail]", r.text)
     r.raise_for_status()
     print("[Facebook Page] Berhasil dipost.")
 
 
 def post_threads(text, img_url=None):
-    create_url = f"{PROTO}graph.threads.net/v1.0/{THREADS_USER_ID}/threads"
+    base = PROTO + "graph.threads.net/v1.0/" + THREADS_USER_ID
+    create_url = base + "/threads"
     payload = {"text": text, "access_token": THREADS_ACCESS_TOKEN}
     if img_url:
         payload["media_type"] = "IMAGE"
@@ -391,15 +412,22 @@ def post_threads(text, img_url=None):
         payload["media_type"] = "TEXT"
 
     r1 = requests.post(create_url, data=payload, timeout=15)
+    if not r1.ok:
+        print("[Threads Create Detail]", r1.text)
     r1.raise_for_status()
     creation_id = r1.json()["id"]
 
-    pub_url = f"{PROTO}graph.threads.net/v1.0/{THREADS_USER_ID}/threads_publish"
+    # Jeda wajib agar container Threads siap dipublish
+    time.sleep(5)
+
+    pub_url = base + "/threads_publish"
     r2 = requests.post(
         pub_url,
         data={"creation_id": creation_id, "access_token": THREADS_ACCESS_TOKEN},
         timeout=15,
     )
+    if not r2.ok:
+        print("[Threads Publish Detail]", r2.text)
     r2.raise_for_status()
     print("[Threads] Berhasil dipost.")
 
@@ -483,7 +511,7 @@ def main():
                 "lane": detail.get("lane", ""),
                 "core_items": detail.get("core_items", []),
             }
-            hero_img_url = detail.get("image_url") or hero.get("image_url") or hero.get("splash_art")
+            hero_img_url = extract_image_url(detail) or extract_image_url(hero)
             alt_text = f"Hero Mobile Legends {context_data['name']}"
             posted_heroes.add(hero.get("name", ""))
             save_json_set(POSTED_HEROES_FILE, posted_heroes, max_items=200)
@@ -491,8 +519,10 @@ def main():
     else:
         if catalog:
             sample = random.choice(catalog)
-            hero_img_url = sample.get("image_url") or sample.get("splash_art")
+            hero_img_url = extract_image_url(sample)
             alt_text = f"Mobile Legends - {sample.get('name', 'Hero')}"
+
+    print(f"[Debug] URL Gambar Hero: {hero_img_url}")
 
     content = generate_post_content(mode, context_data)
     caption = content["caption_sosmed"]
@@ -509,6 +539,8 @@ def main():
             )
         except Exception as e:
             print(f"[Render Error] {e}")
+    else:
+        print("[YouTube] Dilewati karena URL gambar hero kosong.")
 
     try:
         post_bluesky(caption, img_path=jpg_path, alt_text=alt_text)
