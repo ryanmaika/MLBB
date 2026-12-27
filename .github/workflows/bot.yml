@@ -43,6 +43,7 @@ jobs:
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
-          git add data/posted_ids.json data/posted_heroes.json
+          mkdir -p data
+          git add data/
           git diff --staged --quiet || git commit -m "chore: update posted MLBB history"
           git push
