@@ -93,12 +93,36 @@ def get_current_mode():
 # FETCH DATA ASLI (HERO, ITEM & RSS MOONTON)
 # ==========================================
 def fetch_hero_catalog():
-    """Ambil daftar hero resmi + URL gambar asli dari MLBBDex API."""
-    url = PROTO + "mlbbdex.com/api/v1/heroes"
-    r = requests.get(url, timeout=15)
+    """Ambil daftar hero + splash art HD 100% asli langsung dari API resmi Moonton."""
+    url = PROTO + "api.gms.moontontech.com/api/gms/source/2669606/2756564"
+    payload = {"pageSize": 150, "pageIndex": 1}
+    headers = {"Content-Type": "application/json", "Origin": PROTO + "www.mobilelegends.com"}
+    r = requests.post(url, json=payload, headers=headers, timeout=20)
     r.raise_for_status()
-    data = r.json()
-    return data if isinstance(data, list) else data.get("data", [])
+    records = r.json().get("data", {}).get("records", [])
+
+    catalog = []
+    for rec in records:
+        hero_data = rec.get("data", {}).get("hero", {}).get("data", {})
+        name = hero_data.get("name")
+        # painting = splash art HD asli Moonton, head = icon asli Moonton
+        img = hero_data.get("painting") or hero_data.get("head")
+        if name and img:
+            roles = [x for x in hero_data.get("sortlabel", []) if x]
+            lanes = [x for x in hero_data.get("roadsortlabel", []) if x]
+            catalog.append({
+                "name": name,
+                "role": ", ".join(roles),
+                "lane": ", ".join(lanes),
+                "image_url": img,
+            })
+    print(f"[Moonton API] Berhasil memuat {len(catalog)} hero resmi.")
+    return catalog
+
+
+def fetch_hero_detail(hero_slug):
+    """Tidak perlu request tambahan karena data Moonton sudah lengkap."""
+    return {}
 
 
 def fetch_hero_detail(hero_slug):
@@ -387,12 +411,13 @@ def post_bluesky(text, img_path=None, alt_text="Mobile Legends"):
 
 
 def post_facebook_page(text, img_url=None):
-    base = PROTO + "[graph.facebook.com/v21.0/](https://graph.facebook.com/v21.0/)" + FB_PAGE_ID
+    host = "graph.facebook.com"
+    base = f"{PROTO}{host}/v21.0/{FB_PAGE_ID}"
     if img_url:
-        url = base + "/photos"
+        url = f"{base}/photos"
         payload = {"url": img_url, "caption": text, "access_token": FB_ACCESS_TOKEN}
     else:
-        url = base + "/feed"
+        url = f"{base}/feed"
         payload = {"message": text, "access_token": FB_ACCESS_TOKEN}
     r = requests.post(url, data=payload, timeout=15)
     if not r.ok:
