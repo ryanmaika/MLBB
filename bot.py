@@ -3,16 +3,18 @@ import json
 import time
 import random
 import hashlib
+import asyncio
 import textwrap
 from datetime import datetime, timezone
 from io import BytesIO
 
 import requests
 import feedparser
+import edge_tts
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 from pilmoji import Pilmoji
 from pilmoji.source import Twemoji
-from moviepy import ImageClip
+from moviepy.editor import ImageClip, AudioFileClip, CompositeAudioClip
 from atproto import Client as BskyClient
 from google import genai
 from google.oauth2.credentials import Credentials
@@ -42,6 +44,7 @@ POSTED_IDS_FILE = "data/posted_ids.json"
 POSTED_HEROES_FILE = "data/posted_heroes.json"
 FONT_TITLE_PATH = "assets/Poppins-ExtraBold.ttf"
 FONT_BODY_PATH = "assets/Poppins-SemiBold.ttf"
+BGM_DIR = "assets/bgm"
 
 # RSS Khusus Update Resmi Moonton & Event/Esports Asia / SEA
 RSS_URLS = [
@@ -143,7 +146,11 @@ def get_new_rss_updates(posted_ids):
 # GEMINI: GENERATE TEKS LUCU + FAKTA + EMOJI
 # ==========================================
 def generate_post_content(mode, context_data=None):
-    context_str = json.dumps(context_data, ensure_ascii=False) if context_data else "Topik evergreen MLBB (tidak terikat angka patch)."
+    context_str = (
+        json.dumps(context_data, ensure_ascii=False)
+        if context_data
+        else "Topik evergreen MLBB (tidak terikat angka patch)."
+    )
 
     mode_instructions = {
         "makro": "Bahas 1 tips makro/strategi evergreen (wave management, freeze lane, rotasi objektif Turtle/Lord, atau item situasional anti-heal).",
@@ -185,7 +192,25 @@ ATURAN KETAT:
 
 
 # ==========================================
-# RENDER VISUAL: GAMBAR ASLI + FONT + EMOJI
+# AUDIO: NARATOR BAHASA INDONESIA (EDGE-TTS)
+# ==========================================
+def generate_voiceover(text, output_mp3="voiceover.mp3", voice="id-ID-ArdiNeural"):
+    """
+    Ubah teks fakta menjadi suara narator Bahasa Indonesia otomatis.
+    Pilihan suara:
+    - Cowok: 'id-ID-ArdiNeural'
+    - Cewek: 'id-ID-GadisNeural'
+    """
+    async def _run():
+        communicate = edge_tts.Communicate(text, voice, rate="+10%")
+        await communicate.save(output_mp3)
+
+    asyncio.run(_run())
+    return output_mp3
+
+
+# ==========================================
+# RENDER VISUAL: GAMBAR ASLI + FONT + EMOJI + AUDIO
 # ==========================================
 def create_visual_and_short(
     moonton_img_url,
@@ -280,13 +305,51 @@ def create_visual_and_short(
     # 8. Simpan gambar JPG (untuk Bluesky / FB / Threads)
     bg.convert("RGB").save(output_jpg, quality=92)
 
-    # 9. Render video MP4 (untuk YouTube Shorts)
-    clip = ImageClip(output_jpg).set_duration(duration)
+    # 9. Buat suara narator + gabungkan BGM acak dari folder assets/bgm/
+    audio_tracks = []
+    voice_path = "voiceover.mp3"
+    final_duration = duration
+
+    try:
+        generate_voiceover(teks_fakta, output_mp3=voice_path)
+        voice_clip = AudioFileClip(voice_path)
+        audio_tracks.append(voice_clip)
+        final_duration = max(duration, voice_clip.duration + 1.0)
+    except Exception as e:
+        print(f"[TTS Warning] Gagal membuat voiceover: {e}")
+
+    if os.path.isdir(BGM_DIR):
+        bgm_files = [
+            os.path.join(BGM_DIR, f)
+            for f in os.listdir(BGM_DIR)
+            if f.lower().endswith(".mp3")
+        ]
+        if bgm_files:
+            chosen_bgm = random.choice(bgm_files)
+            print(f"[BGM] Menggunakan musik: {chosen_bgm}")
+            bgm_clip = AudioFileClip(chosen_bgm)
+            if bgm_clip.duration < final_duration:
+                bgm_clip = bgm_clip.audio_loop(duration=final_duration)
+            else:
+                bgm_clip = bgm_clip.subclip(0, final_duration)
+            bgm_clip = bgm_clip.volumex(0.20 if audio_tracks else 0.45)
+            audio_tracks.append(bgm_clip)
+
+    # 10. Render video MP4 untuk YouTube Shorts
+    clip = ImageClip(output_jpg).set_duration(final_duration)
+    if audio_tracks:
+        final_audio = CompositeAudioClip(audio_tracks)
+        clip = clip.set_audio(final_audio)
+        has_audio = True
+    else:
+        has_audio = False
+
     clip.write_videofile(
         output_mp4,
         fps=24,
         codec="libx264",
-        audio=False,
+        audio=has_audio,
+        audio_codec="aac" if has_audio else None,
         preset="ultrafast",
     )
     clip.close()
@@ -443,7 +506,7 @@ def main():
             save_json_set(POSTED_HEROES_FILE, posted_heroes, max_items=200)
 
     else:
-        # Mode evergreen (makro, lore, komunitas) tetap boleh lampirkan 1 gambar hero acak asli
+        # Mode evergreen (makro, lore, komunitas) tetap lampirkan 1 gambar hero acak asli
         if catalog:
             sample = random.choice(catalog)
             hero_img_url = sample.get("image_url") or sample.get("splash_art")
@@ -454,7 +517,7 @@ def main():
     caption = content["caption_sosmed"]
     print(f"Caption:\n{caption}\n")
 
-    # Render gambar & video Shorts jika URL gambar asli tersedia
+    # Render gambar & video Shorts (dengan voiceover + BGM)
     jpg_path, mp4_path = None, None
     if hero_img_url:
         try:
