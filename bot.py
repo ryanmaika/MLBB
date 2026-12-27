@@ -484,13 +484,16 @@ def upload_to_youtube_shorts(video_path, title, description):
         print("[YouTube] Secrets belum diisi, skip upload.")
         return
 
+    oauth_host = "oauth2." + "googleapis.com"
+    scope_host = "www." + "googleapis.com"
+
     creds = Credentials(
         token=None,
         refresh_token=YOUTUBE_REFRESH_TOKEN,
-        token_uri=PROTO + "[oauth2.googleapis.com/token](https://oauth2.googleapis.com/token)",
+        token_uri=f"{PROTO}{oauth_host}/token",
         client_id=YOUTUBE_CLIENT_ID,
         client_secret=YOUTUBE_CLIENT_SECRET,
-        scopes=[PROTO + "[www.googleapis.com/auth/youtube.upload](https://www.googleapis.com/auth/youtube.upload)"],
+        scopes=[f"{PROTO}{scope_host}/auth/youtube.upload"],
     )
     youtube = build("youtube", "v3", credentials=creds)
 
