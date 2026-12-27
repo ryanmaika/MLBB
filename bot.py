@@ -49,6 +49,18 @@ FONT_TITLE_PATH = "assets/Poppins-ExtraBold.ttf"
 FONT_BODY_PATH = "assets/Poppins-SemiBold.ttf"
 BGM_DIR = "assets/bgm"
 
+# Warna aksen per mode (RGB)
+MODE_ACCENT_COLORS = {
+    "makro": (56, 189, 248),       # Biru Cyan
+    "bedah_hero": (255, 215, 0),   # Kuning Emas
+    "lore": (192, 132, 252),       # Ungu
+    "update_meta": (251, 113, 133),# Merah-Oranye
+    "komunitas": (52, 211, 153),   # Hijau Mint
+}
+
+# Pilihan suara narator Bahasa Indonesia
+TTS_VOICES = ["id-ID-ArdiNeural", "id-ID-GadisNeural"]
+
 # RSS Khusus Update Resmi Moonton & Event/Esports Asia / SEA
 RSS_URLS = [
     PROTO + "news.google.com/rss/search?q=site:mobilelegends.com+patch+notes+when:7d&hl=en&gl=US&ceid=US:en",
@@ -59,7 +71,7 @@ gemini = genai.Client(api_key=GEMINI_API_KEY)
 
 
 # ==========================================
-# HELPER: STATE & PENENTUAN JADWAL
+# HELPER: STATE, FONT & PENENTUAN JADWAL
 # ==========================================
 def load_json_set(path):
     if os.path.exists(path):
@@ -72,6 +84,19 @@ def save_json_set(path, data_set, max_items=300):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(list(data_set)[-max_items:], f, indent=2)
+
+
+def load_font(path, size):
+    """Pakai font Poppins jika ada, jika tidak otomatis pakai font bawaan Ubuntu."""
+    candidates = [
+        path,
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    ]
+    for p in candidates:
+        if os.path.exists(p):
+            return ImageFont.truetype(p, size)
+    return ImageFont.load_default()
 
 
 def get_current_mode():
@@ -90,74 +115,67 @@ def get_current_mode():
 
 
 # ==========================================
-# FETCH DATA ASLI (HERO, ITEM & RSS MOONTON)
+# FETCH DATA ASLI (100+ HERO, BUILD & RSS)
 # ==========================================
 def fetch_hero_catalog():
-    """Ambil daftar hero + gambar dari GitHub dataset MLBB (anti-405 di GitHub Actions)."""
-    base_raw = PROTO + "raw.githubusercontent.com/Ceplin03/database-mlbb.Mobile-Legends-Bang-Bang/main/Database%20ML/"
-    json_url = base_raw + "hero.json"
+    """Ambil daftar 100+ hero + build item asli dari repo GitHub (branch master)."""
+    base_raw = PROTO + "raw.githubusercontent.com/Ceplin03/database-mlbb.Mobile-Legends-Bang-Bang/master/"
+    hero_url = base_raw + "hero.json"
+    build_url = base_raw + "build-item.json"
     catalog = []
 
+    # Muat data build item jika tersedia
+    builds_map = {}
     try:
-        r = requests.get(json_url, timeout=15)
+        rb = requests.get(build_url, timeout=15)
+        if rb.ok:
+            for b in rb.json():
+                h_name = (b.get("hero_name") or "").strip().lower()
+                if h_name:
+                    builds_map[h_name] = b
+    except Exception as e:
+        print(f"[Build Warning] Gagal memuat build-item.json: {e}")
+
+    # Muat daftar hero & gambar
+    try:
+        r = requests.get(hero_url, timeout=15)
         r.raise_for_status()
         heroes = r.json()
         for h in heroes:
-            name = h.get("name_hero") or h.get("name")
+            name = (h.get("name_hero") or h.get("name") or "").strip()
             img_file = h.get("images-hero")
             roles = h.get("role", [])
             if name and img_file:
+                b_info = builds_map.get(name.lower(), {})
+                top_builds = b_info.get("top_builds", [])
+                core_items = top_builds[0].get("items", []) if top_builds else []
+                battle_spell = top_builds[0].get("battle_spell", "") if top_builds else ""
+
                 catalog.append({
                     "name": name,
                     "role": ", ".join(roles) if isinstance(roles, list) else str(roles),
-                    "lane": "",
+                    "speciality": b_info.get("speciality", []),
+                    "core_items": core_items,
+                    "battle_spell": battle_spell,
                     "image_url": base_raw + "images-hero/" + img_file,
                 })
-        print(f"[Catalog] Berhasil memuat {len(catalog)} hero.")
+        print(f"[Catalog] Berhasil memuat {len(catalog)} hero lengkap.")
     except Exception as e:
-        print(f"[Catalog Warning] Gagal memuat JSON GitHub: {e}")
+        print(f"[Catalog Warning] Gagal memuat hero.json: {e}")
 
-    # Fallback resmi CDN Moonton jika gagal memuat katalog
+    # Fallback resmi CDN Moonton jika GitHub raw sedang down
     if not catalog:
         catalog = [
             {
                 "name": "Floryn",
                 "role": "Support",
-                "lane": "Roam",
+                "speciality": ["Poke", "Guard"],
+                "core_items": ["Flask of the Oasis", "Fleeting Time"],
+                "battle_spell": "Flameshot",
                 "image_url": PROTO + "akmweb.youngjoygame.com/web/svnres/img/mlbb/homepage/100_5a57b91e4914cf071a3849e352e530a5.png",
             }
         ]
     return catalog
-
-
-def fetch_hero_detail(hero_slug):
-    """Tidak perlu request tambahan karena data Moonton sudah lengkap."""
-    return {}
-
-
-def fetch_hero_detail(hero_slug):
-    """Ambil detail hero termasuk role, lane, dan item core."""
-    url = f"{PROTO}mlbbdex.com/api/v1/heroes/{hero_slug}"
-    r = requests.get(url, timeout=15)
-    r.raise_for_status()
-    return r.json()
-
-
-def extract_image_url(obj):
-    """Cari URL gambar asli secara otomatis dari field JSON hero."""
-    if not isinstance(obj, dict):
-        return None
-    for key in ["splash_art", "image_url", "portrait", "image", "banner", "icon", "avatar", "head"]:
-        val = obj.get(key)
-        if isinstance(val, str) and val.startswith("http"):
-            return val
-    # Cek jika nested dict (misal {"images": {"portrait": "..."}})
-    for val in obj.values():
-        if isinstance(val, dict):
-            found = extract_image_url(val)
-            if found:
-                return found
-    return None
 
 
 def get_next_unposted_hero(catalog, posted_heroes):
@@ -175,8 +193,9 @@ def find_hero_image_from_text(text, catalog):
     for hero in catalog:
         name = hero.get("name", "")
         if name and name.lower() in text_lower:
-            return extract_image_url(hero)
-    return None
+            return hero.get("image_url")
+    # Jika tidak ada nama hero di berita, ambil 1 gambar hero acak agar Shorts tetap jalan
+    return random.choice(catalog).get("image_url") if catalog else None
 
 
 def get_new_rss_updates(posted_ids):
@@ -208,7 +227,7 @@ def generate_post_content(mode, context_data=None):
 
     mode_instructions = {
         "makro": "Bahas 1 tips makro/strategi evergreen (wave management, freeze lane, rotasi objektif Turtle/Lord, atau item situasional anti-heal).",
-        "bedah_hero": "Bedah singkat hero dan jelaskan kenapa item core di data cocok untuk hero tersebut.",
+        "bedah_hero": "Bedah singkat hero dan jelaskan kenapa item core atau battle spell di data cocok untuk hero tersebut.",
         "lore": "Bagikan 1 fakta lore/faksi Land of Dawn atau nostalgia sejarah MLBB yang menarik.",
         "update_meta": "Rangkum update patch resmi atau berita esports Asia/SEA dari data di bawah.",
         "komunitas": "Buat curhatan solo rank atau hot take/debat ringan yang relate buat player MLBB Indonesia.",
@@ -248,9 +267,12 @@ ATURAN KETAT:
 # ==========================================
 # AUDIO: NARATOR BAHASA INDONESIA (EDGE-TTS)
 # ==========================================
-def generate_voiceover(text, output_mp3="voiceover.mp3", voice="id-ID-ArdiNeural"):
+def generate_voiceover(text, output_mp3="voiceover.mp3"):
+    chosen_voice = random.choice(TTS_VOICES)
+    print(f"[TTS] Menggunakan suara: {chosen_voice}")
+
     async def _run():
-        communicate = edge_tts.Communicate(text, voice, rate="+10%")
+        communicate = edge_tts.Communicate(text, chosen_voice, rate="+10%")
         await communicate.save(output_mp3)
 
     asyncio.run(_run())
@@ -260,23 +282,12 @@ def generate_voiceover(text, output_mp3="voiceover.mp3", voice="id-ID-ArdiNeural
 # ==========================================
 # RENDER VISUAL: GAMBAR ASLI + FONT + EMOJI + AUDIO
 # ==========================================
-def load_font(path, size):
-    """Pakai font Poppins jika ada, jika tidak otomatis pakai font bawaan Ubuntu."""
-    candidates = [
-        path,
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-    ]
-    for p in candidates:
-        if os.path.exists(p):
-            return ImageFont.truetype(p, size)
-    return ImageFont.load_default()
-
 def create_visual_and_short(
     moonton_img_url,
     judul_gambar,
     emoji_judul,
     teks_fakta,
+    mode="bedah_hero",
     output_jpg="temp_frame.jpg",
     output_mp4="shorts_output.mp4",
     duration=7,
@@ -286,6 +297,7 @@ def create_visual_and_short(
     src_img = Image.open(BytesIO(r.content)).convert("RGBA")
 
     W, H = 1080, 1920
+    accent = MODE_ACCENT_COLORS.get(mode, (255, 215, 0))
 
     bg = src_img.copy().resize((W, H), Image.Resampling.LANCZOS)
     bg = bg.filter(ImageFilter.GaussianBlur(radius=32))
@@ -302,7 +314,7 @@ def create_visual_and_short(
         [(40, int(H * 0.56)), (W - 40, H - 90)],
         radius=42,
         fill=(10, 12, 18, 215),
-        outline=(255, 215, 0, 130),
+        outline=(accent[0], accent[1], accent[2], 150),
         width=4,
     )
     bg = Image.alpha_composite(bg, overlay).convert("RGBA")
@@ -321,7 +333,7 @@ def create_visual_and_short(
                 (85, y_text),
                 line,
                 font=font_title,
-                fill=(255, 215, 0),
+                fill=accent,
                 stroke_width=3,
                 stroke_fill=(0, 0, 0),
                 emoji_scale_factor=0.95,
@@ -330,7 +342,7 @@ def create_visual_and_short(
 
         y_text += 12
         draw_line = ImageDraw.Draw(bg)
-        draw_line.rectangle([(85, y_text), (260, y_text + 6)], fill=(255, 215, 0))
+        draw_line.rectangle([(85, y_text), (260, y_text + 6)], fill=accent)
         y_text += 32
 
         body_lines = textwrap.wrap(teks_fakta, width=30)
@@ -433,7 +445,7 @@ def post_bluesky(text, img_path=None, alt_text="Mobile Legends"):
 
 
 def post_facebook_page(text, img_url=None):
-    host = "graph.facebook.com"
+    host = "graph." + "facebook.com"
     base = f"{PROTO}{host}/v21.0/{FB_PAGE_ID}"
     if img_url:
         url = f"{base}/photos"
@@ -449,8 +461,9 @@ def post_facebook_page(text, img_url=None):
 
 
 def post_threads(text, img_url=None):
-    base = PROTO + "graph.threads.net/v1.0/" + THREADS_USER_ID
-    create_url = base + "/threads"
+    host = "graph." + "threads.net"
+    base = f"{PROTO}{host}/v1.0/{THREADS_USER_ID}"
+    create_url = f"{base}/threads"
     payload = {"text": text, "access_token": THREADS_ACCESS_TOKEN}
     if img_url:
         payload["media_type"] = "IMAGE"
@@ -464,10 +477,9 @@ def post_threads(text, img_url=None):
     r1.raise_for_status()
     creation_id = r1.json()["id"]
 
-    # Jeda wajib agar container Threads siap dipublish
     time.sleep(5)
 
-    pub_url = base + "/threads_publish"
+    pub_url = f"{base}/threads_publish"
     r2 = requests.post(
         pub_url,
         data={"creation_id": creation_id, "access_token": THREADS_ACCESS_TOKEN},
@@ -526,11 +538,7 @@ def main():
     posted_ids = load_json_set(POSTED_IDS_FILE)
     posted_heroes = load_json_set(POSTED_HEROES_FILE)
 
-    try:
-        catalog = fetch_hero_catalog()
-    except Exception as e:
-        print(f"[API Warning] Gagal memuat katalog hero: {e}")
-        catalog = []
+    catalog = fetch_hero_catalog()
 
     context_data = None
     hero_img_url = None
@@ -550,18 +558,14 @@ def main():
     elif mode == "bedah_hero" and catalog:
         hero = get_next_unposted_hero(catalog, posted_heroes)
         if hero:
-            slug = hero.get("slug") or hero.get("name", "").lower().replace(" ", "-")
-            try:
-                detail = fetch_hero_detail(slug)
-            except Exception:
-                detail = hero
             context_data = {
-                "name": detail.get("name", hero.get("name")),
-                "role": detail.get("role", ""),
-                "lane": detail.get("lane", ""),
-                "core_items": detail.get("core_items", []),
+                "name": hero.get("name"),
+                "role": hero.get("role", ""),
+                "speciality": hero.get("speciality", []),
+                "core_items": hero.get("core_items", []),
+                "battle_spell": hero.get("battle_spell", ""),
             }
-            hero_img_url = extract_image_url(detail) or extract_image_url(hero)
+            hero_img_url = hero.get("image_url")
             alt_text = f"Hero Mobile Legends {context_data['name']}"
             posted_heroes.add(hero.get("name", ""))
             save_json_set(POSTED_HEROES_FILE, posted_heroes, max_items=200)
@@ -569,7 +573,7 @@ def main():
     else:
         if catalog:
             sample = random.choice(catalog)
-            hero_img_url = extract_image_url(sample)
+            hero_img_url = sample.get("image_url")
             alt_text = f"Mobile Legends - {sample.get('name', 'Hero')}"
 
     print(f"[Debug] URL Gambar Hero: {hero_img_url}")
@@ -586,11 +590,10 @@ def main():
                 judul_gambar=content["judul_gambar"],
                 emoji_judul=content["emoji_judul"],
                 teks_fakta=content["teks_fakta"],
+                mode=mode,
             )
         except Exception as e:
             print(f"[Render Error] {e}")
-    else:
-        print("[YouTube] Dilewati karena URL gambar hero kosong.")
 
     try:
         post_bluesky(caption, img_path=jpg_path, alt_text=alt_text)
