@@ -93,30 +93,40 @@ def get_current_mode():
 # FETCH DATA ASLI (HERO, ITEM & RSS MOONTON)
 # ==========================================
 def fetch_hero_catalog():
-    """Ambil daftar hero + splash art HD 100% asli langsung dari API resmi Moonton."""
-    url = PROTO + "api.gms.moontontech.com/api/gms/source/2669606/2756564"
-    payload = {"pageSize": 150, "pageIndex": 1}
-    headers = {"Content-Type": "application/json", "Origin": PROTO + "www.mobilelegends.com"}
-    r = requests.post(url, json=payload, headers=headers, timeout=20)
-    r.raise_for_status()
-    records = r.json().get("data", {}).get("records", [])
-
+    """Ambil daftar hero + gambar dari GitHub dataset MLBB (anti-405 di GitHub Actions)."""
+    base_raw = PROTO + "raw.githubusercontent.com/Ceplin03/database-mlbb.Mobile-Legends-Bang-Bang/main/Database%20ML/"
+    json_url = base_raw + "hero.json"
     catalog = []
-    for rec in records:
-        hero_data = rec.get("data", {}).get("hero", {}).get("data", {})
-        name = hero_data.get("name")
-        # painting = splash art HD asli Moonton, head = icon asli Moonton
-        img = hero_data.get("painting") or hero_data.get("head")
-        if name and img:
-            roles = [x for x in hero_data.get("sortlabel", []) if x]
-            lanes = [x for x in hero_data.get("roadsortlabel", []) if x]
-            catalog.append({
-                "name": name,
-                "role": ", ".join(roles),
-                "lane": ", ".join(lanes),
-                "image_url": img,
-            })
-    print(f"[Moonton API] Berhasil memuat {len(catalog)} hero resmi.")
+
+    try:
+        r = requests.get(json_url, timeout=15)
+        r.raise_for_status()
+        heroes = r.json()
+        for h in heroes:
+            name = h.get("name_hero") or h.get("name")
+            img_file = h.get("images-hero")
+            roles = h.get("role", [])
+            if name and img_file:
+                catalog.append({
+                    "name": name,
+                    "role": ", ".join(roles) if isinstance(roles, list) else str(roles),
+                    "lane": "",
+                    "image_url": base_raw + "images-hero/" + img_file,
+                })
+        print(f"[Catalog] Berhasil memuat {len(catalog)} hero.")
+    except Exception as e:
+        print(f"[Catalog Warning] Gagal memuat JSON GitHub: {e}")
+
+    # Fallback resmi CDN Moonton jika gagal memuat katalog
+    if not catalog:
+        catalog = [
+            {
+                "name": "Floryn",
+                "role": "Support",
+                "lane": "Roam",
+                "image_url": PROTO + "akmweb.youngjoygame.com/web/svnres/img/mlbb/homepage/100_5a57b91e4914cf071a3849e352e530a5.png",
+            }
+        ]
     return catalog
 
 
