@@ -39,6 +39,9 @@ YOUTUBE_CLIENT_ID = os.environ.get("YOUTUBE_CLIENT_ID")
 YOUTUBE_CLIENT_SECRET = os.environ.get("YOUTUBE_CLIENT_SECRET")
 YOUTUBE_REFRESH_TOKEN = os.environ.get("YOUTUBE_REFRESH_TOKEN")
 
+# Protokol dipisah agar tidak berubah jadi link Markdown saat copy-paste
+PROTO = "https" + "://"
+
 # File state & aset
 POSTED_IDS_FILE = "data/posted_ids.json"
 POSTED_HEROES_FILE = "data/posted_heroes.json"
@@ -48,8 +51,8 @@ BGM_DIR = "assets/bgm"
 
 # RSS Khusus Update Resmi Moonton & Event/Esports Asia / SEA
 RSS_URLS = [
-    "https://news.google.com/rss/search?q=site:mobilelegends.com+patch+notes+when:7d&hl=en&gl=US&ceid=US:en",
-    "https://news.google.com/rss/search?q=(MLBB+OR+%22Mobile+Legends%22)+(%22MPL+ID%22+OR+%22MCT+SEA%22+OR+%22MCT+EA%22+OR+%22MPL+PH%22+OR+%22MPL+MY%22+OR+%22event%22)+when:1d&hl=id&gl=ID&ceid=ID:id",
+    PROTO + "news.google.com/rss/search?q=site:mobilelegends.com+patch+notes+when:7d&hl=en&gl=US&ceid=US:en",
+    PROTO + "news.google.com/rss/search?q=(MLBB+OR+%22Mobile+Legends%22)+(%22MPL+ID%22+OR+%22MCT+SEA%22+OR+%22MCT+EA%22+OR+%22MPL+PH%22+OR+%22MPL+MY%22+OR+%22event%22)+when:1d&hl=id&gl=ID&ceid=ID:id",
 ]
 
 gemini = genai.Client(api_key=GEMINI_API_KEY)
@@ -91,7 +94,7 @@ def get_current_mode():
 # ==========================================
 def fetch_hero_catalog():
     """Ambil daftar hero resmi + URL gambar asli dari MLBBDex API."""
-    url = "https://mlbbdex.com/api/v1/heroes"
+    url = PROTO + "mlbbdex.com/api/v1/heroes"
     r = requests.get(url, timeout=15)
     r.raise_for_status()
     data = r.json()
@@ -100,7 +103,7 @@ def fetch_hero_catalog():
 
 def fetch_hero_detail(hero_slug):
     """Ambil detail hero termasuk role, lane, dan item core."""
-    url = f"https://mlbbdex.com/api/v1/heroes/{hero_slug}"
+    url = f"{PROTO}mlbbdex.com/api/v1/heroes/{hero_slug}"
     r = requests.get(url, timeout=15)
     r.raise_for_status()
     return r.json()
@@ -195,12 +198,6 @@ ATURAN KETAT:
 # AUDIO: NARATOR BAHASA INDONESIA (EDGE-TTS)
 # ==========================================
 def generate_voiceover(text, output_mp3="voiceover.mp3", voice="id-ID-ArdiNeural"):
-    """
-    Ubah teks fakta menjadi suara narator Bahasa Indonesia otomatis.
-    Pilihan suara:
-    - Cowok: 'id-ID-ArdiNeural'
-    - Cewek: 'id-ID-GadisNeural'
-    """
     async def _run():
         communicate = edge_tts.Communicate(text, voice, rate="+10%")
         await communicate.save(output_mp3)
@@ -221,25 +218,21 @@ def create_visual_and_short(
     output_mp4="shorts_output.mp4",
     duration=7,
 ):
-    # 1. Download gambar ASLI dari CDN/Website Moonton
     r = requests.get(moonton_img_url, timeout=15)
     r.raise_for_status()
     src_img = Image.open(BytesIO(r.content)).convert("RGBA")
 
     W, H = 1080, 1920
 
-    # 2. Background blur full frame 9:16
     bg = src_img.copy().resize((W, H), Image.Resampling.LANCZOS)
     bg = bg.filter(ImageFilter.GaussianBlur(radius=32))
 
-    # 3. Tempel gambar asli di tengah tanpa merusak rasio
     ratio = W / src_img.width
     new_h = int(src_img.height * ratio)
     fg = src_img.resize((W, new_h), Image.Resampling.LANCZOS)
     y_center = (H - new_h) // 2 - 140
     bg.paste(fg, (0, y_center), fg)
 
-    # 4. Card gelap modern di bagian bawah
     overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     draw_ov = ImageDraw.Draw(overlay)
     draw_ov.rounded_rectangle(
@@ -251,12 +244,10 @@ def create_visual_and_short(
     )
     bg = Image.alpha_composite(bg, overlay).convert("RGBA")
 
-    # 5. Load Font Kekinian
     font_title = ImageFont.truetype(FONT_TITLE_PATH, 64)
     font_body = ImageFont.truetype(FONT_BODY_PATH, 42)
     font_small = ImageFont.truetype(FONT_BODY_PATH, 26)
 
-    # 6. Render Judul + Emoji Berwarna pakai Pilmoji
     title_full = f"{judul_gambar.upper()} {emoji_judul}"
     title_lines = textwrap.wrap(title_full, width=18)
 
@@ -274,13 +265,11 @@ def create_visual_and_short(
             )
             y_text += 84
 
-        # Garis aksen kuning emas
         y_text += 12
         draw_line = ImageDraw.Draw(bg)
         draw_line.rectangle([(85, y_text), (260, y_text + 6)], fill=(255, 215, 0))
         y_text += 32
 
-        # 7. Render Teks Fakta + Lucu + Emoji Berwarna
         body_lines = textwrap.wrap(teks_fakta, width=30)
         for line in body_lines:
             pilmoji.text(
@@ -294,7 +283,6 @@ def create_visual_and_short(
             )
             y_text += 62
 
-        # Watermark sumber resmi
         pilmoji.text(
             (85, H - 155),
             "🎮 Visual Asli: Moonton / MLBB Official",
@@ -302,10 +290,8 @@ def create_visual_and_short(
             fill=(170, 178, 190),
         )
 
-    # 8. Simpan gambar JPG (untuk Bluesky / FB / Threads)
     bg.convert("RGB").save(output_jpg, quality=92)
 
-    # 9. Buat suara narator + gabungkan BGM acak dari folder assets/bgm/
     audio_tracks = []
     voice_path = "voiceover.mp3"
     final_duration = duration
@@ -335,7 +321,6 @@ def create_visual_and_short(
             bgm_clip = bgm_clip.volumex(0.20 if audio_tracks else 0.45)
             audio_tracks.append(bgm_clip)
 
-    # 10. Render video MP4 untuk YouTube Shorts
     clip = ImageClip(output_jpg).set_duration(final_duration)
     if audio_tracks:
         final_audio = CompositeAudioClip(audio_tracks)
@@ -357,7 +342,6 @@ def create_visual_and_short(
 
 
 def compress_local_image(img_path, max_bytes=950_000):
-    """Kompres file gambar lokal agar muat di batas upload Bluesky (< 950KB)."""
     img = Image.open(img_path).convert("RGB")
     buf = BytesIO()
     quality = 90
@@ -387,10 +371,10 @@ def post_bluesky(text, img_path=None, alt_text="Mobile Legends"):
 
 def post_facebook_page(text, img_url=None):
     if img_url:
-        url = f"[https://graph.facebook.com/v21.0/](https://graph.facebook.com/v21.0/){FB_PAGE_ID}/photos"
+        url = f"{PROTO}[graph.facebook.com/v21.0/](https://graph.facebook.com/v21.0/){FB_PAGE_ID}/photos"
         payload = {"url": img_url, "caption": text, "access_token": FB_ACCESS_TOKEN}
     else:
-        url = f"[https://graph.facebook.com/v21.0/](https://graph.facebook.com/v21.0/){FB_PAGE_ID}/feed"
+        url = f"{PROTO}[graph.facebook.com/v21.0/](https://graph.facebook.com/v21.0/){FB_PAGE_ID}/feed"
         payload = {"message": text, "access_token": FB_ACCESS_TOKEN}
     r = requests.post(url, data=payload, timeout=15)
     r.raise_for_status()
@@ -398,7 +382,7 @@ def post_facebook_page(text, img_url=None):
 
 
 def post_threads(text, img_url=None):
-    create_url = f"[https://graph.threads.net/v1.0/](https://graph.threads.net/v1.0/){THREADS_USER_ID}/threads"
+    create_url = f"{PROTO}graph.threads.net/v1.0/{THREADS_USER_ID}/threads"
     payload = {"text": text, "access_token": THREADS_ACCESS_TOKEN}
     if img_url:
         payload["media_type"] = "IMAGE"
@@ -410,7 +394,7 @@ def post_threads(text, img_url=None):
     r1.raise_for_status()
     creation_id = r1.json()["id"]
 
-    pub_url = f"[https://graph.threads.net/v1.0/](https://graph.threads.net/v1.0/){THREADS_USER_ID}/threads_publish"
+    pub_url = f"{PROTO}graph.threads.net/v1.0/{THREADS_USER_ID}/threads_publish"
     r2 = requests.post(
         pub_url,
         data={"creation_id": creation_id, "access_token": THREADS_ACCESS_TOKEN},
@@ -428,10 +412,10 @@ def upload_to_youtube_shorts(video_path, title, description):
     creds = Credentials(
         token=None,
         refresh_token=YOUTUBE_REFRESH_TOKEN,
-        token_uri="[https://oauth2.googleapis.com/token](https://oauth2.googleapis.com/token)",
+        token_uri=PROTO + "[oauth2.googleapis.com/token](https://oauth2.googleapis.com/token)",
         client_id=YOUTUBE_CLIENT_ID,
         client_secret=YOUTUBE_CLIENT_SECRET,
-        scopes=["[https://www.googleapis.com/auth/youtube.upload](https://www.googleapis.com/auth/youtube.upload)"],
+        scopes=[PROTO + "[www.googleapis.com/auth/youtube.upload](https://www.googleapis.com/auth/youtube.upload)"],
     )
     youtube = build("youtube", "v3", credentials=creds)
 
@@ -440,7 +424,7 @@ def upload_to_youtube_shorts(video_path, title, description):
             "title": title[:100],
             "description": f"{description}\n\n#MLBB #MobileLegends #Shorts",
             "tags": ["Mobile Legends", "MLBB", "MLBB Indonesia", "Shorts"],
-            "categoryId": "20",  # Gaming
+            "categoryId": "20",
         },
         "status": {
             "privacyStatus": "public",
@@ -464,7 +448,6 @@ def main():
     posted_ids = load_json_set(POSTED_IDS_FILE)
     posted_heroes = load_json_set(POSTED_HEROES_FILE)
 
-    # Ambil katalog hero untuk referensi gambar asli Moonton
     try:
         catalog = fetch_hero_catalog()
     except Exception as e:
@@ -506,18 +489,15 @@ def main():
             save_json_set(POSTED_HEROES_FILE, posted_heroes, max_items=200)
 
     else:
-        # Mode evergreen (makro, lore, komunitas) tetap lampirkan 1 gambar hero acak asli
         if catalog:
             sample = random.choice(catalog)
             hero_img_url = sample.get("image_url") or sample.get("splash_art")
             alt_text = f"Mobile Legends - {sample.get('name', 'Hero')}"
 
-    # Generate teks lucu + fakta + emoji via Gemini
     content = generate_post_content(mode, context_data)
     caption = content["caption_sosmed"]
     print(f"Caption:\n{caption}\n")
 
-    # Render gambar & video Shorts (dengan voiceover + BGM)
     jpg_path, mp4_path = None, None
     if hero_img_url:
         try:
@@ -530,25 +510,21 @@ def main():
         except Exception as e:
             print(f"[Render Error] {e}")
 
-    # 1. Bluesky
     try:
         post_bluesky(caption, img_path=jpg_path, alt_text=alt_text)
     except Exception as e:
         print(f"[Bluesky Error] {e}")
 
-    # 2. Facebook Page
     try:
         post_facebook_page(caption, img_url=hero_img_url)
     except Exception as e:
         print(f"[Facebook Error] {e}")
 
-    # 3. Threads
     try:
         post_threads(caption, img_url=hero_img_url)
     except Exception as e:
         print(f"[Threads Error] {e}")
 
-    # 4. YouTube Shorts
     if mp4_path and os.path.exists(mp4_path):
         try:
             upload_to_youtube_shorts(
