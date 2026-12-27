@@ -260,6 +260,18 @@ def generate_voiceover(text, output_mp3="voiceover.mp3", voice="id-ID-ArdiNeural
 # ==========================================
 # RENDER VISUAL: GAMBAR ASLI + FONT + EMOJI + AUDIO
 # ==========================================
+def load_font(path, size):
+    """Pakai font Poppins jika ada, jika tidak otomatis pakai font bawaan Ubuntu."""
+    candidates = [
+        path,
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    ]
+    for p in candidates:
+        if os.path.exists(p):
+            return ImageFont.truetype(p, size)
+    return ImageFont.load_default()
+
 def create_visual_and_short(
     moonton_img_url,
     judul_gambar,
@@ -295,9 +307,9 @@ def create_visual_and_short(
     )
     bg = Image.alpha_composite(bg, overlay).convert("RGBA")
 
-    font_title = ImageFont.truetype(FONT_TITLE_PATH, 64)
-    font_body = ImageFont.truetype(FONT_BODY_PATH, 42)
-    font_small = ImageFont.truetype(FONT_BODY_PATH, 26)
+    font_title = load_font(FONT_TITLE_PATH, 64)
+    font_body = load_font(FONT_BODY_PATH, 42)
+    font_small = load_font(FONT_BODY_PATH, 26)
 
     title_full = f"{judul_gambar.upper()} {emoji_judul}"
     title_lines = textwrap.wrap(title_full, width=18)
