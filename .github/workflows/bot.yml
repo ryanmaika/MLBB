@@ -4,8 +4,8 @@ on:
   schedule:
     - cron: "0 1 * * *"    # 08:00 WIB - Tips Makro & Strategi
     - cron: "0 5 * * *"    # 12:00 WIB - Bedah Hero + Item Core
-    - cron: "30 8 * * *"   # 15:30 WIB - Lore / Trivia / Nostalgia
-    - cron: "30 11 * * *"  # 18:30 WIB - Update Meta, Patch & Esports Asia
+    - cron: "0 8 * * *"    # 15:00 WIB - Lore / Trivia / Nostalgia
+    - cron: "0 11 * * *"   # 18:00 WIB - Update Meta, Patch & Esports Asia
     - cron: "0 14 * * *"   # 21:00 WIB - Komunitas / Curhatan Rank / Hot Takes
   workflow_dispatch:       # Bisa dijalankan manual dari tab Actions
 
