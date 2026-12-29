@@ -1,4 +1,4 @@
-name: MLBB Auto Shorts Bot
+name: MLBB
 
 on:
   schedule:
