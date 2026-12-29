@@ -544,7 +544,17 @@ def main():
     vo_path = asyncio.run(create_voiceover(copy["vo_intro"]))
     final_video = render_compilation(video_path, moments, copy, vo_path)
     yt_id, publish_utc = upload_and_comment(final_video, copy)
-    social_status = cross_post_socials(final_video, copy, yt_id)
+
+    # Simpan caption untuk dipakai saat tombol Approve diklik
+    pending = history.get("pending_posts", {})
+    pending[yt_id] = f"{copy['vo_intro']}\n\n{copy['comment_bait']}"
+    history["pending_posts"] = pending
+
+    social_status = {
+        "Bluesky": "Menunggu Approve",
+        "Threads": "Menunggu Approve",
+        "FB Page": "Menunggu Approve",
+    }
     notify_telegram(yt_id, copy, moments, publish_utc, social_status)
 
     history["processed_ids"].append(source["id"])
@@ -552,7 +562,3 @@ def main():
     history["recent_comments"] = (history.get("recent_comments", []) + [copy["first_comment"]])[-10:]
     save_json(HISTORY_FILE, history)
     print("Selesai sepenuhnya!")
-
-
-if __name__ == "__main__":
-    main()
