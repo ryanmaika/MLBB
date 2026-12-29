@@ -514,10 +514,24 @@ def notify_telegram(video_id, copy, moments, publish_time_utc, social_status):
         f"🔗 Preview YT: https://youtu.be/{video_id}\n"
         f"🛠 Edit/Hapus: https://studio.youtube.com/video/{video_id}/edit"
     )
+    payload = {
+        "chat_id": TG_CHAT_ID,
+        "text": msg,
+        "parse_mode": "Markdown",
+        "reply_markup": {
+            "inline_keyboard": [
+                [
+                    {"text": "✅ Approve (Publish)", "callback_data": f"approve:{video_id}"},
+                    {"text": "❌ Reject (Batal)", "callback_data": f"reject:{video_id}"},
+                ]
+            ]
+        },
+    }
     requests.post(
         f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendMessage",
-        json={"chat_id": TG_CHAT_ID, "text": msg, "parse_mode": "Markdown"},
+        json=payload,
         timeout=15,
+    )
     )
 
 
