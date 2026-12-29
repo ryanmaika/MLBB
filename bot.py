@@ -32,6 +32,7 @@ THREADS_USER_ID = os.environ.get("THREADS_USER_ID", "")
 THREADS_ACCESS_TOKEN = os.environ.get("THREADS_ACCESS_TOKEN", "")
 FB_PAGE_ID = os.environ.get("FB_PAGE_ID", "")
 FB_ACCESS_TOKEN = os.environ.get("FB_ACCESS_TOKEN", "")
+YT_COOKIES = os.environ.get("YT_COOKIES", "")
 
 HISTORY_FILE = "history.json"
 COPY_FILE = "copywriting.json"
