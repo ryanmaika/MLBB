@@ -1,0 +1,44 @@
+name: Telegram Review Action
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        required: true
+        type: string
+      video_id:
+        required: true
+        type: string
+      chat_id:
+        required: true
+        type: string
+      message_id:
+        required: true
+        type: string
+
+jobs:
+  execute-review:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Minimal Dependencies
+        run: pip install google-api-python-client google-auth-oauthlib requests
+
+      - name: Run Review Action
+        env:
+          REVIEW_ACTION: ${{ github.event.inputs.action }}
+          REVIEW_VIDEO_ID: ${{ github.event.inputs.video_id }}
+          REVIEW_CHAT_ID: ${{ github.event.inputs.chat_id }}
+          REVIEW_MESSAGE_ID: ${{ github.event.inputs.message_id }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+        run: python review.py
