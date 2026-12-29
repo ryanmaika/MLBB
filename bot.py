@@ -16,11 +16,11 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
-# --- KONFIGURASI ENV / SECRETS ---
+# --- KONFIGURASI ENV / SECRETS (DISESUAIKAN DENGAN GITHUB SECRETS ANDA) ---
 YT_CHANNEL_ID = os.environ["YT_CHANNEL_ID"]
-YT_CLIENT_ID = os.environ["YT_CLIENT_ID"]
-YT_CLIENT_SECRET = os.environ["YT_CLIENT_SECRET"]
-YT_REFRESH_TOKEN = os.environ["YT_REFRESH_TOKEN"]
+YOUTUBE_CLIENT_ID = os.environ["YOUTUBE_CLIENT_ID"]
+YOUTUBE_CLIENT_SECRET = os.environ["YOUTUBE_CLIENT_SECRET"]
+YOUTUBE_REFRESH_TOKEN = os.environ["YOUTUBE_REFRESH_TOKEN"]
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 TG_BOT_TOKEN = os.environ["TG_BOT_TOKEN"]
 TG_CHAT_ID = os.environ["TG_CHAT_ID"]
@@ -31,7 +31,7 @@ BSKY_APP_PASSWORD = os.environ.get("BSKY_APP_PASSWORD", "")
 THREADS_USER_ID = os.environ.get("THREADS_USER_ID", "")
 THREADS_ACCESS_TOKEN = os.environ.get("THREADS_ACCESS_TOKEN", "")
 FB_PAGE_ID = os.environ.get("FB_PAGE_ID", "")
-FB_PAGE_ACCESS_TOKEN = os.environ.get("FB_PAGE_ACCESS_TOKEN", "")
+FB_ACCESS_TOKEN = os.environ.get("FB_ACCESS_TOKEN", "")
 
 HISTORY_FILE = "history.json"
 COPY_FILE = "copywriting.json"
@@ -322,10 +322,10 @@ def upload_and_comment(video_file, copy):
     print("[6/8] Mengunggah ke YouTube (Terjadwal otomatis ~1 jam lagi)...")
     creds = Credentials(
         token=None,
-        refresh_token=YT_REFRESH_TOKEN,
+        refresh_token=YOUTUBE_REFRESH_TOKEN,
         token_uri="https://oauth2.googleapis.com/token",
-        client_id=YT_CLIENT_ID,
-        client_secret=YT_CLIENT_SECRET,
+        client_id=YOUTUBE_CLIENT_ID,
+        client_secret=YOUTUBE_CLIENT_SECRET,
         scopes=["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.force-ssl"],
     )
     youtube = build("youtube", "v3", credentials=creds)
@@ -448,7 +448,7 @@ def post_to_threads(caption, yt_url):
 
 
 def post_to_fb_page(video_file, caption, yt_url):
-    if not (FB_PAGE_ID and FB_PAGE_ACCESS_TOKEN):
+    if not (FB_PAGE_ID and FB_ACCESS_TOKEN):
         return "Skip (Secret kosong)"
     try:
         desc = f"{caption}\n\nTonton juga di YouTube: {yt_url}\n#mlbb #mobilelegends #mlbbindonesia"
@@ -457,7 +457,7 @@ def post_to_fb_page(video_file, caption, yt_url):
                 f"https://graph-video.facebook.com/v21.0/{FB_PAGE_ID}/videos",
                 data={
                     "description": desc,
-                    "access_token": FB_PAGE_ACCESS_TOKEN,
+                    "access_token": FB_ACCESS_TOKEN,
                 },
                 files={"source": vf},
                 timeout=120,
