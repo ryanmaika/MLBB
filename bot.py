@@ -489,7 +489,6 @@ def cross_post_socials(video_file, copy, video_id):
         "FB Page": post_to_fb_page(video_file, caption, yt_url),
     }
 
-
 # 8. NOTIFIKASI TELEGRAM
 # 8. NOTIFIKASI TELEGRAM
 def notify_telegram(video_id, copy, moments, publish_time_utc, social_status):
@@ -502,13 +501,13 @@ def notify_telegram(video_id, copy, moments, publish_time_utc, social_status):
     total_dur = sum(m["duration"] for m in moments)
     momen_str = " -> ".join([f"{m['label']} ({m['duration']}s)" for m in moments])
     msg = (
-        f"🎬 *MLBB Short Baru Siap Review!*\n\n"
-        f"📌 *Judul:* {copy['yt_title']}\n"
-        f"⏱ *Total Durasi:* {total_dur} detik\n"
-        f"🔥 *Momen:* {momen_str}\n"
-        f"🎙 *VO Gadis:* _{copy['vo_intro']}_\n"
-        f"⏰ *Auto-Public YT:* {wib_time}\n\n"
-        f"📣 *Cross-Post Status:*\n"
+        f"🎬 MLBB Short Baru Siap Review!\n\n"
+        f"📌 Judul: {copy['yt_title']}\n"
+        f"⏱ Total Durasi: {total_dur} detik\n"
+        f"🔥 Momen: {momen_str}\n"
+        f"🎙 VO Gadis: {copy['vo_intro']}\n"
+        f"⏰ Auto-Public YT: {wib_time}\n\n"
+        f"📣 Cross-Post Status:\n"
         f"• Bluesky: {social_status['Bluesky']}\n"
         f"• Threads: {social_status['Threads']}\n"
         f"• FB Page: {social_status['FB Page']}\n\n"
@@ -518,7 +517,6 @@ def notify_telegram(video_id, copy, moments, publish_time_utc, social_status):
     payload = {
         "chat_id": TG_CHAT_ID,
         "text": msg,
-        "parse_mode": "Markdown",
         "reply_markup": {
             "inline_keyboard": [
                 [
@@ -528,11 +526,13 @@ def notify_telegram(video_id, copy, moments, publish_time_utc, social_status):
             ]
         },
     }
-    requests.post(
+    res = requests.post(
         f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendMessage",
         json=payload,
         timeout=15,
     )
+    print(f"Telegram status: {res.status_code} | Response: {res.text}")
+    res.raise_for_status()
 
 def main():
     apply_random_delay()
