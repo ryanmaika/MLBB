@@ -4,15 +4,19 @@ on:
   workflow_dispatch:
     inputs:
       action:
+        description: 'Aksi (approve atau reject)'
         required: true
         type: string
       video_id:
+        description: 'ID Video YouTube'
         required: true
         type: string
       chat_id:
+        description: 'Chat ID Telegram'
         required: true
         type: string
       message_id:
+        description: 'Message ID Telegram'
         required: true
         type: string
 
@@ -41,4 +45,10 @@ jobs:
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          BSKY_HANDLE: ${{ secrets.BSKY_HANDLE }}
+          BSKY_APP_PASSWORD: ${{ secrets.BSKY_APP_PASSWORD }}
+          THREADS_USER_ID: ${{ secrets.THREADS_USER_ID }}
+          THREADS_ACCESS_TOKEN: ${{ secrets.THREADS_ACCESS_TOKEN }}
+          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+          FB_ACCESS_TOKEN: ${{ secrets.FB_ACCESS_TOKEN }}
         run: python review.py
