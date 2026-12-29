@@ -87,7 +87,8 @@ def pick_source_video(history):
     for line in res.stdout.strip().splitlines():
         info = json.loads(line)
         dur = info.get("duration") or 0
-        if 600 <= dur <= 1800:  # 10 sampai 30 menit
+        title = info.get("title", "")
+        if 600 <= dur <= 1800 and any(k in title.lower() for k in ["mlbb", "mobile legends"]):  # 10 sampai 30 menit
             candidates.append({"id": info["id"], "title": info.get("title", "MLBB Gameplay"), "duration": dur})
 
     if not candidates:
@@ -112,7 +113,9 @@ def download_video(video_id, out_path="source.mp4"):
     cmd = [
         "yt-dlp",
         "--js-runtimes", "node",
-        "-f", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]",
+        "--remote-components", "ejs:github",
+        "-f", "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
+        "--merge-output-format", "mp4",
         "-o", out_path,
         "--force-overwrites",
     ]
