@@ -1,49 +1,53 @@
-name: MLBB
+name: MLBB Auto Shorts Bot
 
 on:
   schedule:
-    - cron: "0 1 * * *"    # 08:00 WIB - Tips Makro & Strategi
-    - cron: "0 5 * * *"    # 12:00 WIB - Bedah Hero + Item Core
-    - cron: "0 8 * * *"    # 15:00 WIB - Lore / Trivia / Nostalgia
-    - cron: "0 11 * * *"   # 18:00 WIB - Update Meta, Patch & Esports Asia
-    - cron: "0 14 * * *"   # 21:00 WIB - Komunitas / Curhatan Rank / Hot Takes
-  workflow_dispatch:       # Bisa dijalankan manual dari tab Actions
+    # 05:00, 08:00, 11:00, 14:00, 17:00, 20:00 WIB (UTC+7)
+    - cron: '0 22,1,4,7,10,13 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  run-bot:
+  build-and-upload:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout Repo
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - name: Setup Python
+        uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: '3.11'
 
-      - name: Install dependencies
-        run: pip install -r requirements.txt
+      - name: Install FFmpeg & Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          pip install -r requirements.txt
 
-      - name: Run MLBB bot
+      - name: Run MLBB Shorts Bot
         env:
+          YT_CHANNEL_ID: ${{ secrets.YT_CHANNEL_ID }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
           BSKY_HANDLE: ${{ secrets.BSKY_HANDLE }}
           BSKY_APP_PASSWORD: ${{ secrets.BSKY_APP_PASSWORD }}
-          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
-          FB_ACCESS_TOKEN: ${{ secrets.FB_ACCESS_TOKEN }}
           THREADS_USER_ID: ${{ secrets.THREADS_USER_ID }}
           THREADS_ACCESS_TOKEN: ${{ secrets.THREADS_ACCESS_TOKEN }}
-          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
-          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
-          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
-        run: python bot.py
+          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+          FB_PAGE_ACCESS_TOKEN: ${{ secrets.FB_PAGE_ACCESS_TOKEN }}
+        run: python main.py
 
-      - name: Commit updated state files
+      - name: Save Updated history.json
         run: |
-          git config --local user.email "action@github.com"
-          git config --local user.name "GitHub Action"
-          mkdir -p data
-          git add data/
-          git diff --staged --quiet || git commit -m "chore: update posted MLBB history"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add history.json
+          git diff --staged --quiet || git commit -m "Update history.json [skip ci]"
           git push
