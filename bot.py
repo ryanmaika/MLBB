@@ -111,11 +111,17 @@ def download_video(video_id, out_path="source.mp4"):
     url = f"https://www.youtube.com/watch?v={video_id}"
     cmd = [
         "yt-dlp",
+        "--js-runtimes", "node",
         "-f", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]",
         "-o", out_path,
         "--force-overwrites",
-        url,
     ]
+    if YT_COOKIES:
+        with open("cookies.txt", "w", encoding="utf-8") as f:
+            f.write(YT_COOKIES)
+        cmd += ["--cookies", "cookies.txt"]
+
+    cmd.append(url)
     subprocess.run(cmd, check=True)
     return out_path
 
