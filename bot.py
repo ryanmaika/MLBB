@@ -491,6 +491,7 @@ def cross_post_socials(video_file, copy, video_id):
 
 
 # 8. NOTIFIKASI TELEGRAM
+# 8. NOTIFIKASI TELEGRAM
 def notify_telegram(video_id, copy, moments, publish_time_utc, social_status):
     print("[8/8] Mengirim laporan review ke Telegram...")
     wib_time = (
@@ -532,8 +533,6 @@ def notify_telegram(video_id, copy, moments, publish_time_utc, social_status):
         json=payload,
         timeout=15,
     )
-    )
-
 
 def main():
     apply_random_delay()
