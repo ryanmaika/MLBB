@@ -562,5 +562,6 @@ def main():
     history["recent_comments"] = (history.get("recent_comments", []) + [copy["first_comment"]])[-10:]
     save_json(HISTORY_FILE, history)
     print("Selesai sepenuhnya!")
-    if __name__ == "__main__":
+    
+if __name__ == "__main__":
     main()
