@@ -42,6 +42,7 @@ jobs:
           THREADS_ACCESS_TOKEN: ${{ secrets.THREADS_ACCESS_TOKEN }}
           FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
           FB_ACCESS_TOKEN: ${{ secrets.FB_ACCESS_TOKEN }}
+          YT_COOKIES: ${{ secrets.YT_COOKIES }}
         run: python bot.py
 
       - name: Save Updated history.json
