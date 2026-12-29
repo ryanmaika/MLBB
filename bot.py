@@ -217,7 +217,7 @@ ATURAN WAJIB:
 - Hindari mengulang pola dari komentar terakhir ini: {history.get("recent_comments", [])[-10:]}
 - Balas HANYA dengan JSON valid tanpa markdown.
 """
-            resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+            resp = client.models.generate_content(model="gemini-3.5-flash-lite", contents=prompt)
             raw = resp.text.strip().removeprefix("```json").removesuffix("```").strip()
             return json.loads(raw)
         except Exception as e:
@@ -336,7 +336,6 @@ def upload_and_comment(video_file, copy):
         token_uri="https://oauth2.googleapis.com/token",
         client_id=YOUTUBE_CLIENT_ID,
         client_secret=YOUTUBE_CLIENT_SECRET,
-        scopes=["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.force-ssl"],
     )
     youtube = build("youtube", "v3", credentials=creds)
 
