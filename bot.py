@@ -38,12 +38,21 @@ HISTORY_FILE = "history.json"
 COPY_FILE = "copywriting.json"
 FONT_PATH = "assets/Montserrat-ExtraBold.ttf"
 SFX_PATH = "assets/whoosh.mp3"
+COOKIES_FILE = "cookies.txt"
+COOKIES_OK_MARKER = ".cookies_ok"
 
 CLIP_MIN_DUR = 22           # Durasi minimal per klip (detik)
 CLIP_MAX_DUR = 28           # Durasi maksimal per klip (total 3 klip = 66-84 detik)
 MIN_GAP_SEC = 45            # Jarak minimal antar klip
 KEYWORDS = {"SAVAGE": 4, "MANIAC": 3, "TRIPLE KILL": 2, "LEGENDARY": 1}
-YT_AUTH_COOKIE_NAMES = {"LOGIN_INFO", "SAPISID", "__Secure-1PSID", "__Secure-3PSID"}
+YT_AUTH_COOKIE_NAMES = {
+    "LOGIN_INFO",
+    "SAPISID",
+    "__Secure-1PSID",
+    "__Secure-3PSID",
+    "__Secure-1PSIDTS",
+    "__Secure-3PSIDTS",
+}
 
 
 def load_json(path):
@@ -80,13 +89,20 @@ def send_telegram_alert(message):
         print(f"Gagal mengirim alert Telegram: {e}")
 
 
-def prepare_cookies_file(path="cookies.txt"):
-    if not YT_COOKIES or not YT_COOKIES.strip():
-        print("WARNING: YT_COOKIES kosong; yt-dlp akan berjalan tanpa cookie.")
+def prepare_cookies_file(path=COOKIES_FILE):
+    using_existing_file = os.path.exists(path) and os.path.getsize(path) > 0
+    if using_existing_file:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            raw = f.read()
+    elif YT_COOKIES and YT_COOKIES.strip():
+        raw = YT_COOKIES
+    else:
+        print("WARNING: cookies.txt maupun YT_COOKIES kosong; yt-dlp akan berjalan tanpa cookie.")
         return None
 
+    has_bom = raw.startswith("\ufeff")
     cleaned = (
-        YT_COOKIES.lstrip("\ufeff")
+        raw.lstrip("\ufeff")
         .replace("\r\n", "\n")
         .replace("\r", "\n")
         .strip()
@@ -121,8 +137,9 @@ def prepare_cookies_file(path="cookies.txt"):
         if len(parts) >= 7 and "youtube.com" in parts[0] and parts[5] in YT_AUTH_COOKIE_NAMES:
             found_auth.add(parts[5])
 
+    source_label = "file workflow" if using_existing_file else "env YT_COOKIES"
     print(
-        f"INFO: cookies.txt siap ({len(valid_rows)} baris valid, "
+        f"INFO: {path} siap dari {source_label} ({len(valid_rows)} baris valid, "
         f"cookie sesi YouTube: {sorted(found_auth) if found_auth else 'tidak ada'})."
     )
     if not found_auth:
@@ -130,9 +147,16 @@ def prepare_cookies_file(path="cookies.txt"):
             "WARNING: Cookie login YouTube tidak terdeteksi di YT_COOKIES. "
             "Pastikan ekspor dilakukan saat sudah login ke YouTube."
         )
+    elif "__Secure-1PSIDTS" not in found_auth:
+        print(
+            "WARNING: Token __Secure-1PSIDTS tidak ditemukan di cookies.txt; "
+            "sesi YouTube mungkin lebih cepat ter-rotate."
+        )
 
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(cleaned + "\n")
+    # Pertahankan file asli dari workflow agar hash awal (.cookies_before.sha256) tidak berubah
+    if (not using_existing_file) or (not has_header) or has_bom:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(cleaned + "\n")
 
     return path
 
@@ -182,82 +206,87 @@ def pick_source_video(history):
 def download_video(video_id, out_path="source.mp4", video_title=""):
     print("[2/8] Mengunduh video sumber kualitas terbaik...")
     url = f"https://www.youtube.com/watch?v={video_id}"
-    cookies_path = None
 
-    try:
-        cookies_path = prepare_cookies_file("cookies.txt")
-        cmd = [
-            "yt-dlp",
-            "--js-runtimes", "node",
-            "--remote-components", "ejs:github",
-            "-f", "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
-            "--merge-output-format", "mp4",
-            "-o", out_path,
-            "--force-overwrites",
-        ]
-        if cookies_path:
-            cmd += ["--cookies", cookies_path]
-        cmd.append(url)
+    # Hapus penanda lama jika ada agar gagal download tidak pernah memicu update secret
+    if os.path.exists(COOKIES_OK_MARKER):
+        try:
+            os.remove(COOKIES_OK_MARKER)
+        except OSError:
+            pass
 
-        output_lines = []
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            bufsize=1,
-        )
-        if proc.stdout:
-            for line in proc.stdout:
-                print(line, end="", flush=True)
-                output_lines.append(line)
-        proc.wait()
+    cookies_path = prepare_cookies_file(COOKIES_FILE)
+    cmd = [
+        "yt-dlp",
+        "--js-runtimes", "node",
+        "--remote-components", "ejs:github",
+        "-f", "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
+        "--merge-output-format", "mp4",
+        "-o", out_path,
+        "--force-overwrites",
+    ]
+    if cookies_path:
+        cmd += ["--cookies", cookies_path]
+    cmd.append(url)
 
-        if proc.returncode != 0:
-            combined = "".join(output_lines).lower()
-            label_video = f"{video_title} ({video_id})" if video_title else video_id
+    output_lines = []
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+    )
+    if proc.stdout:
+        for line in proc.stdout:
+            print(line, end="", flush=True)
+            output_lines.append(line)
+    proc.wait()
 
-            if "cookies are no longer valid" in combined:
-                msg = (
-                    f"⚠️ Bot MLBB gagal di [2/8] saat mengunduh {label_video}:\n"
-                    "YT_COOKIES sudah expired atau di-rotate YouTube.\n"
-                    "Solusi: ekspor ulang cookies.txt dari mode Incognito (youtube.com/robots.txt) "
-                    "lalu perbarui GitHub Secret YT_COOKIES."
-                )
-                send_telegram_alert(msg)
-                raise RuntimeError(msg)
+    if proc.returncode != 0:
+        combined = "".join(output_lines).lower()
+        label_video = f"{video_title} ({video_id})" if video_title else video_id
 
-            if "sign in to confirm" in combined:
-                msg = (
-                    f"⚠️ Bot MLBB gagal di [2/8] saat mengunduh {label_video}:\n"
-                    "Terkena blokir bot YouTube (Sign in to confirm you're not a bot).\n"
-                    "Cek validitas YT_COOKIES di GitHub Secrets atau pertimbangkan "
-                    "self-hosted runner / proxy residential."
-                )
-                send_telegram_alert(msg)
-                raise RuntimeError(msg)
-
+        if "cookies are no longer valid" in combined:
             msg = (
-                f"⚠️ Bot MLBB gagal di [2/8] saat mengunduh {label_video}: "
-                f"yt-dlp exit code {proc.returncode}."
+                f"⚠️ Bot MLBB gagal di [2/8] saat mengunduh {label_video}:\n"
+                "YT_COOKIES sudah expired atau di-rotate YouTube.\n"
+                "Solusi: ekspor ulang cookies.txt dari mode Incognito (youtube.com/robots.txt) "
+                "lalu perbarui GitHub Secret YT_COOKIES."
             )
             send_telegram_alert(msg)
             raise RuntimeError(msg)
 
-        if not os.path.exists(out_path) or os.path.getsize(out_path) == 0:
-            msg = f"⚠️ Bot MLBB gagal di [2/8]: file {out_path} tidak terbentuk atau kosong."
+        if "sign in to confirm" in combined:
+            msg = (
+                f"⚠️ Bot MLBB gagal di [2/8] saat mengunduh {label_video}:\n"
+                "Terkena blokir bot YouTube (Sign in to confirm you're not a bot).\n"
+                "Cek validitas YT_COOKIES di GitHub Secrets atau pertimbangkan "
+                "self-hosted runner / proxy residential."
+            )
             send_telegram_alert(msg)
-            raise FileNotFoundError(msg)
+            raise RuntimeError(msg)
 
-        return out_path
-    finally:
-        if cookies_path and os.path.exists(cookies_path):
-            try:
-                os.remove(cookies_path)
-            except OSError:
-                pass
+        msg = (
+            f"⚠️ Bot MLBB gagal di [2/8] saat mengunduh {label_video}: "
+            f"yt-dlp exit code {proc.returncode}."
+        )
+        send_telegram_alert(msg)
+        raise RuntimeError(msg)
+
+    if not os.path.exists(out_path) or os.path.getsize(out_path) == 0:
+        msg = f"⚠️ Bot MLBB gagal di [2/8]: file {out_path} tidak terbentuk atau kosong."
+        send_telegram_alert(msg)
+        raise FileNotFoundError(msg)
+
+    # Tandai download berhasil agar step YAML menyimpan balik cookies.txt jika diperbarui YouTube
+    if cookies_path and os.path.exists(cookies_path) and os.path.getsize(cookies_path) > 0:
+        with open(COOKIES_OK_MARKER, "w", encoding="utf-8") as f:
+            f.write("ok\n")
+        print(f"INFO: Download sukses, penanda {COOKIES_OK_MARKER} dibuat untuk sinkronisasi YT_COOKIES.")
+
+    return out_path
 
 
 # 2. DETEKSI MOMEN HYBRID (OCR + FALLBACK AUDIO SPIKE) + DURASI KLIP ACAK
