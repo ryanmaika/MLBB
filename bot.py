@@ -619,9 +619,9 @@ def upload_and_comment(video_file, copy):
             "categoryId": "20",
         },
         "status": {
-            "privacyStatus": "private",
-            "publishAt": publish_time,
-            "selfDeclaredMadeForKids": False,
+          "privacyStatus": "public",
+          "selfDeclaredMadeForKids": False,
+      },
         },
     }
 
