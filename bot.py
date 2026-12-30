@@ -16,6 +16,7 @@ from google import genai
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
+from concurrent.futures import ThreadPoolExecutor
 
 # --- KONFIGURASI ENV / SECRETS (DISESUAIKAN DENGAN GITHUB SECRETS ANDA) ---
 YT_CHANNEL_ID = os.environ["YT_CHANNEL_ID"]
@@ -743,17 +744,30 @@ def post_to_fb_page(video_file, caption, yt_url):
         print(f"Gagal post FB Page: {e}")
         return f"Gagal ({e})"
 
-
 def cross_post_socials(video_file, copy, video_id):
-    print("[7/8] Melakukan cross-post ke Bluesky, Threads, dan FB Page...")
+    print("[7/8] Melakukan cross-post paralel ke Bluesky, Threads, dan FB Page...")
     yt_url = f"https://youtube.com/shorts/{video_id}"
     caption = f"{copy['vo_intro']}\n\n{copy['comment_bait']}"
 
-    return {
-        "Bluesky": post_to_bluesky(caption, yt_url),
-        "Threads": post_to_threads(caption, yt_url),
-        "FB Page": post_to_fb_page(video_file, caption, yt_url),
+    tasks = {
+        "Bluesky": (post_to_bluesky, (caption, yt_url)),
+        "Threads": (post_to_threads, (caption, yt_url)),
+        "FB Page": (post_to_fb_page, (video_file, caption, yt_url)),
     }
+
+    results = {}
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        futures = {
+            name: executor.submit(fn, *args)
+            for name, (fn, args) in tasks.items()
+        }
+        for name, future in futures.items():
+            try:
+                results[name] = future.result()
+            except Exception as e:
+                results[name] = f"Gagal ({e})"
+
+    return results
 
 
 # 8. NOTIFIKASI TELEGRAM
@@ -817,10 +831,7 @@ def main():
     pending[yt_id] = f"{copy['vo_intro']}\n\n{copy['comment_bait']}"
     history["pending_posts"] = pending
 
-    social_status = {
-        "Bluesky": "Menunggu Approve",
-        "Threads": "Menunggu Approve",
-        "FB Page": "Menunggu Approve",
+    social_status = cross_post_socials(final_video, copy, yt_id)
     }
     notify_telegram(yt_id, copy, moments, publish_utc, social_status)
 
