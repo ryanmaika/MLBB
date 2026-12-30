@@ -4,6 +4,7 @@ import time
 import random
 import asyncio
 import subprocess
+import shutil
 import datetime
 import requests
 import cv2
@@ -33,6 +34,7 @@ THREADS_ACCESS_TOKEN = os.environ.get("THREADS_ACCESS_TOKEN", "")
 FB_PAGE_ID = os.environ.get("FB_PAGE_ID", "")
 FB_ACCESS_TOKEN = os.environ.get("FB_ACCESS_TOKEN", "")
 YT_COOKIES = os.environ.get("YT_COOKIES", "")
+YT_PROXY = os.environ.get("YT_PROXY", "").strip()
 
 HISTORY_FILE = "history.json"
 COPY_FILE = "copywriting.json"
@@ -203,31 +205,7 @@ def pick_source_video(history):
     return chosen
 
 
-def download_video(video_id, out_path="source.mp4", video_title=""):
-    print("[2/8] Mengunduh video sumber kualitas terbaik...")
-    url = f"https://www.youtube.com/watch?v={video_id}"
-
-    # Hapus penanda lama jika ada agar gagal download tidak pernah memicu update secret
-    if os.path.exists(COOKIES_OK_MARKER):
-        try:
-            os.remove(COOKIES_OK_MARKER)
-        except OSError:
-            pass
-
-    cookies_path = prepare_cookies_file(COOKIES_FILE)
-    cmd = [
-        "yt-dlp",
-        "--js-runtimes", "node",
-        "--remote-components", "ejs:github",
-        "-f", "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
-        "--merge-output-format", "mp4",
-        "-o", out_path,
-        "--force-overwrites",
-    ]
-    if cookies_path:
-        cmd += ["--cookies", cookies_path]
-    cmd.append(url)
-
+def _run_yt_dlp(cmd):
     output_lines = []
     proc = subprocess.Popen(
         cmd,
@@ -243,11 +221,139 @@ def download_video(video_id, out_path="source.mp4", video_title=""):
             print(line, end="", flush=True)
             output_lines.append(line)
     proc.wait()
+    return proc.returncode, "".join(output_lines).lower()
 
-    if proc.returncode != 0:
-        combined = "".join(output_lines).lower()
-        label_video = f"{video_title} ({video_id})" if video_title else video_id
 
+def _is_warp_proxy(proxy_url):
+    return bool(proxy_url) and ("127.0.0.1:40000" in proxy_url or "localhost:40000" in proxy_url)
+
+
+def _reconnect_cloudflare_warp(proxy_url, max_checks=10):
+    if not _is_warp_proxy(proxy_url) or not shutil.which("warp-cli"):
+        return False
+
+    print("INFO: Memutus dan menyambungkan ulang Cloudflare WARP untuk mencoba rute IP baru...")
+    subprocess.run(
+        ["warp-cli", "--accept-tos", "disconnect"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    time.sleep(2)
+    subprocess.run(
+        ["warp-cli", "--accept-tos", "connect"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+
+    for _ in range(max_checks):
+        res = subprocess.run(
+            [
+                "curl", "-fsS", "--max-time", "5",
+                "--socks5-hostname", "127.0.0.1:40000",
+                "https://www.cloudflare.com/cdn-cgi/trace",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        trace = res.stdout or ""
+        if "warp=on" in trace or "warp=plus" in trace:
+            for line in trace.splitlines():
+                if line.startswith(("ip=", "warp=", "loc=")):
+                    print(f"WARP: {line}")
+            return True
+        time.sleep(2)
+
+    print("WARNING: Cloudflare WARP belum kembali aktif setelah reconnect.")
+    return False
+
+
+def download_video(video_id, out_path="source.mp4", video_title=""):
+    print("[2/8] Mengunduh video sumber kualitas terbaik...")
+    url = f"https://www.youtube.com/watch?v={video_id}"
+    label_video = f"{video_title} ({video_id})" if video_title else video_id
+
+    # Hapus penanda lama jika ada agar gagal download tidak pernah memicu update secret
+    if os.path.exists(COOKIES_OK_MARKER):
+        try:
+            os.remove(COOKIES_OK_MARKER)
+        except OSError:
+            pass
+
+    cmd_base = [
+        "yt-dlp",
+        "--js-runtimes", "node",
+        "--remote-components", "ejs:github",
+        "-f", "bestvideo[height<=720]+bestaudio/best[height<=720]/best",
+        "--merge-output-format", "mp4",
+        "-o", out_path,
+        "--force-overwrites",
+    ]
+    if YT_PROXY:
+        cmd_base += ["--proxy", YT_PROXY]
+        print(f"INFO: Menggunakan proxy: {YT_PROXY}")
+
+    def _is_retryable_block(log_text):
+        return (
+            "sign in to confirm" in log_text
+            or "cookies are no longer valid" in log_text
+            or "http error 403" in log_text
+        )
+
+    # Jika proxy aktif (Cloudflare WARP), coba tanpa cookies terlebih dahulu
+    if YT_PROXY:
+        max_attempts = 3 if (_is_warp_proxy(YT_PROXY) and shutil.which("warp-cli")) else 1
+        last_returncode = 1
+
+        for attempt in range(1, max_attempts + 1):
+            print(f"INFO: Percobaan {attempt}/{max_attempts} via proxy tanpa cookies...")
+            returncode, combined = _run_yt_dlp(cmd_base + [url])
+            last_returncode = returncode
+
+            if returncode == 0:
+                if not os.path.exists(out_path) or os.path.getsize(out_path) == 0:
+                    msg = f"⚠️ Bot MLBB gagal di [2/8]: file {out_path} tidak terbentuk atau kosong."
+                    send_telegram_alert(msg)
+                    raise FileNotFoundError(msg)
+                return out_path
+
+            if _is_retryable_block(combined) and attempt < max_attempts:
+                print("WARNING: Terdeteksi blokir YouTube lewat WARP; mencoba reconnect untuk ganti rute...")
+                if not _reconnect_cloudflare_warp(YT_PROXY):
+                    break
+                continue
+
+            if not _is_retryable_block(combined):
+                msg = (
+                    f"⚠️ Bot MLBB gagal di [2/8] saat mengunduh {label_video}: "
+                    f"yt-dlp exit code {returncode}."
+                )
+                send_telegram_alert(msg)
+                raise RuntimeError(msg)
+
+        print("WARNING: Percobaan tanpa cookies via proxy gagal; mencoba fallback dengan cookies.txt...")
+
+    cookies_path = prepare_cookies_file(COOKIES_FILE)
+    if YT_PROXY and not cookies_path:
+        msg = (
+            f"⚠️ Bot MLBB gagal di [2/8] saat mengunduh {label_video}:\n"
+            f"Terkena blokir bot YouTube lewat Cloudflare WARP (exit code {last_returncode}) "
+            "dan tidak ada YT_COOKIES cadangan.\n"
+            "Pertimbangkan self-hosted runner atau Static Residential (ISP) Proxy."
+        )
+        send_telegram_alert(msg)
+        raise RuntimeError(msg)
+
+    cmd = list(cmd_base)
+    if cookies_path:
+        cmd += ["--cookies", cookies_path]
+    cmd.append(url)
+
+    returncode, combined = _run_yt_dlp(cmd)
+
+    if returncode != 0:
         if "cookies are no longer valid" in combined:
             msg = (
                 f"⚠️ Bot MLBB gagal di [2/8] saat mengunduh {label_video}:\n"
@@ -270,7 +376,7 @@ def download_video(video_id, out_path="source.mp4", video_title=""):
 
         msg = (
             f"⚠️ Bot MLBB gagal di [2/8] saat mengunduh {label_video}: "
-            f"yt-dlp exit code {proc.returncode}."
+            f"yt-dlp exit code {returncode}."
         )
         send_telegram_alert(msg)
         raise RuntimeError(msg)
