@@ -5,7 +5,9 @@ on:
     # 05:00, 08:00, 11:00, 14:00, 17:00, 20:00 WIB (UTC+7)
     - cron: '0 22,1,4,7,10,13 * * *'
   workflow_dispatch:
-
+concurrency:
+  group: mlbb-shorts-bot
+  cancel-in-progress: false
 permissions:
   contents: write
 
@@ -113,9 +115,33 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+
           git add history.json
-          git diff --staged --quiet || git commit -m "Update history.json [skip ci]"
-          git push
+          if git diff --staged --quiet; then
+            echo "INFO: Tidak ada perubahan pada history.json."
+            exit 0
+          fi
+
+          git commit -m "Update history.json [skip ci]"
+
+          for i in 1 2 3; do
+            git fetch origin main
+            if git rebase origin/main; then
+              if git push origin HEAD:main; then
+                echo "INFO: history.json berhasil di-push."
+                exit 0
+              fi
+              echo "WARNING: Push ditolak pada percobaan $i, mencoba sinkron ulang..."
+            else
+              git rebase --abort || true
+              echo "::error::Konflik saat rebase history.json dengan commit terbaru di main."
+              exit 1
+            fi
+            sleep 3
+          done
+
+          echo "::error::Gagal push history.json setelah 3 percobaan."
+          exit 1
 
       - name: Simpan ulang YT_COOKIES jika diperbarui YouTube
         if: always()
