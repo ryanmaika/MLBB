@@ -43,6 +43,7 @@ FONT_PATH = "assets/Montserrat-ExtraBold.ttf"
 SFX_PATH = "assets/whoosh.mp3"
 COOKIES_FILE = "cookies.txt"
 COOKIES_OK_MARKER = ".cookies_ok"
+FB_GRAPH_VERSION = "v27.0"
 
 CLIP_MIN_DUR = 22           # Durasi minimal per klip (detik)
 CLIP_MAX_DUR = 28           # Durasi maksimal per klip (total 3 klip = 66-84 detik)
@@ -272,7 +273,7 @@ def _reconnect_cloudflare_warp(proxy_url, max_checks=10):
 
 
 def download_video(video_id, out_path="source.mp4", video_title=""):
-    print("[2/8] Mengunduh video sumber kualitas terbaik...")
+    print("[2/8] Mengunduh video sumber (maks 720p)...")
     url = f"https://www.youtube.com/watch?v={video_id}"
     label_video = f"{video_title} ({video_id})" if video_title else video_id
 
@@ -594,9 +595,9 @@ def render_compilation(video_path, moments, copy, vo_path, final_out="final_shor
     return final_out
 
 
-# 6. UPLOAD YOUTUBE (PRIVATE + AUTO-PUBLISH +1 JAM & MENIT ACAK) + AUTO-KOMENTAR PERTAMA
+# 6. UPLOAD YOUTUBE (PUBLIC LANGSUNG) + AUTO-KOMENTAR PERTAMA + CEK STATUS RESPON
 def upload_and_comment(video_file, copy):
-    print("[6/8] Mengunggah ke YouTube (Terjadwal otomatis ~1 jam lagi)...")
+    print("[6/8] Mengunggah ke YouTube (Status: Public)...")
     creds = Credentials(
         token=None,
         refresh_token=YOUTUBE_REFRESH_TOKEN,
@@ -606,10 +607,7 @@ def upload_and_comment(video_file, copy):
     )
     youtube = build("youtube", "v3", credentials=creds)
 
-    extra_mins = random.randint(0, 12)
-    publish_time = (
-        datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1, minutes=extra_mins)
-    ).strftime("%Y-%m-%dT%H:%M:%SZ")
+    publish_time = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     body = {
         "snippet": {
@@ -619,9 +617,8 @@ def upload_and_comment(video_file, copy):
             "categoryId": "20",
         },
         "status": {
-          "privacyStatus": "public",
-          "selfDeclaredMadeForKids": False,
-      },
+            "privacyStatus": "public",
+            "selfDeclaredMadeForKids": False,
         },
     }
 
@@ -629,6 +626,8 @@ def upload_and_comment(video_file, copy):
     req = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
     resp = req.execute()
     video_id = resp["id"]
+    actual_privacy = str(resp.get("status", {}).get("privacyStatus", "unknown")).lower()
+    print(f"INFO: Video terunggah ({video_id}) dengan status aktual YouTube: {actual_privacy}")
 
     try:
         youtube.commentThreads().insert(
@@ -641,12 +640,12 @@ def upload_and_comment(video_file, copy):
             },
         ).execute()
     except Exception as e:
-        print(f"Gagal kirim komentar pertama (normal jika video masih private): {e}")
+        print(f"Gagal kirim komentar pertama (dilewati): {e}")
 
-    return video_id, publish_time
+    return video_id, publish_time, actual_privacy
 
 
-# 7. CROSS-POST KE BLUESKY, THREADS, & FACEBOOK PAGE
+# 7. CROSS-POST PARALEL KE BLUESKY, THREADS, & FACEBOOK PAGE
 def post_to_bluesky(caption, yt_url):
     if not (BSKY_HANDLE and BSKY_APP_PASSWORD):
         return "Skip (Secret kosong)"
@@ -686,7 +685,8 @@ def post_to_bluesky(caption, yt_url):
         res.raise_for_status()
         return "Berhasil"
     except Exception as e:
-        print(f"Gagal post Bluesky: {e}")
+        detail = getattr(getattr(e, "response", None), "text", "")
+        print(f"Gagal post Bluesky: {e} {detail}".strip())
         return f"Gagal ({e})"
 
 
@@ -719,7 +719,8 @@ def post_to_threads(caption, yt_url):
         pub_res.raise_for_status()
         return "Berhasil"
     except Exception as e:
-        print(f"Gagal post Threads: {e}")
+        detail = getattr(getattr(e, "response", None), "text", "")
+        print(f"Gagal post Threads: {e} {detail}".strip())
         return f"Gagal ({e})"
 
 
@@ -730,7 +731,7 @@ def post_to_fb_page(video_file, caption, yt_url):
         desc = f"{caption}\n\nTonton juga di YouTube: {yt_url}\n#mlbb #mobilelegends #mlbbindonesia"
         with open(video_file, "rb") as vf:
             res = requests.post(
-                f"https://graph-video.facebook.com/v21.0/{FB_PAGE_ID}/videos",
+                f"https://graph-video.facebook.com/{FB_GRAPH_VERSION}/{FB_PAGE_ID}/videos",
                 data={
                     "description": desc,
                     "access_token": FB_ACCESS_TOKEN,
@@ -741,8 +742,10 @@ def post_to_fb_page(video_file, caption, yt_url):
         res.raise_for_status()
         return "Berhasil (Video Native)"
     except Exception as e:
-        print(f"Gagal post FB Page: {e}")
+        detail = getattr(getattr(e, "response", None), "text", "")
+        print(f"Gagal post FB Page: {e} {detail}".strip())
         return f"Gagal ({e})"
+
 
 def cross_post_socials(video_file, copy, video_id):
     print("[7/8] Melakukan cross-post paralel ke Bluesky, Threads, dan FB Page...")
@@ -770,41 +773,38 @@ def cross_post_socials(video_file, copy, video_id):
     return results
 
 
-# 8. NOTIFIKASI TELEGRAM
-def notify_telegram(video_id, copy, moments, publish_time_utc, social_status):
-    print("[8/8] Mengirim laporan review ke Telegram...")
+# 8. NOTIFIKASI TELEGRAM (TANPA TOMBOL APPROVE AGAR TIDAK DOUBLE-POST)
+def notify_telegram(video_id, copy, moments, publish_time_utc, social_status, actual_privacy="public"):
+    print("[8/8] Mengirim laporan ke Telegram...")
     wib_time = (
         datetime.datetime.strptime(publish_time_utc, "%Y-%m-%dT%H:%M:%SZ")
         + datetime.timedelta(hours=7)
     ).strftime("%H:%M WIB")
 
+    header = (
+        "🎬 MLBB Short Baru Terpublish!"
+        if actual_privacy == "public"
+        else f"🎬 MLBB Short Terunggah (Status YT: {actual_privacy})"
+    )
     total_dur = sum(m["duration"] for m in moments)
     momen_str = " -> ".join([f"{m['label']} ({m['duration']}s)" for m in moments])
     msg = (
-        f"🎬 MLBB Short Baru Siap Review!\n\n"
+        f"{header}\n\n"
         f"📌 Judul: {copy['yt_title']}\n"
         f"⏱ Total Durasi: {total_dur} detik\n"
         f"🔥 Momen: {momen_str}\n"
         f"🎙 VO Gadis: {copy['vo_intro']}\n"
-        f"⏰ Auto-Public YT: {wib_time}\n\n"
+        f"🌐 Status YT: {actual_privacy} ({wib_time})\n\n"
         f"📣 Cross-Post Status:\n"
         f"• Bluesky: {social_status['Bluesky']}\n"
         f"• Threads: {social_status['Threads']}\n"
         f"• FB Page: {social_status['FB Page']}\n\n"
-        f"🔗 Preview YT: https://youtu.be/{video_id}\n"
+        f"🔗 Link YT: https://youtu.be/{video_id}\n"
         f"🛠 Edit/Hapus: https://studio.youtube.com/video/{video_id}/edit"
     )
     payload = {
         "chat_id": TG_CHAT_ID,
         "text": msg,
-        "reply_markup": {
-            "inline_keyboard": [
-                [
-                    {"text": "✅ Approve (Publish)", "callback_data": f"approve:{video_id}"},
-                    {"text": "❌ Reject (Batal)", "callback_data": f"reject:{video_id}"},
-                ]
-            ]
-        },
     }
     res = requests.post(
         f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendMessage",
@@ -824,21 +824,30 @@ def main():
     copy = generate_copywriting(source["title"], moments, history)
     vo_path = asyncio.run(create_voiceover(copy["vo_intro"]))
     final_video = render_compilation(video_path, moments, copy, vo_path)
-    yt_id, publish_utc = upload_and_comment(final_video, copy)
+    yt_id, publish_utc, actual_privacy = upload_and_comment(final_video, copy)
 
-    # Simpan caption untuk dipakai saat tombol Approve diklik
-    pending = history.get("pending_posts", {})
-    pending[yt_id] = f"{copy['vo_intro']}\n\n{copy['comment_bait']}"
-    history["pending_posts"] = pending
+    if actual_privacy == "public":
+        social_status = cross_post_socials(final_video, copy, yt_id)
+    else:
+        skip_msg = f"Skip (status YT: {actual_privacy})"
+        print(f"WARNING: Cross-post dilewati karena status video YouTube '{actual_privacy}', bukan 'public'.")
+        social_status = {
+            "Bluesky": skip_msg,
+            "Threads": skip_msg,
+            "FB Page": skip_msg,
+        }
 
-    social_status = cross_post_socials(final_video, copy, yt_id)
-    }
-    notify_telegram(yt_id, copy, moments, publish_utc, social_status)
-
+    # Simpan history.json sebelum kirim laporan Telegram agar kegagalan notif tidak memicu upload ulang
     history["processed_ids"].append(source["id"])
     history["recent_hooks"] = (history.get("recent_hooks", []) + [copy["hook_top"]])[-10:]
     history["recent_comments"] = (history.get("recent_comments", []) + [copy["first_comment"]])[-10:]
     save_json(HISTORY_FILE, history)
+
+    try:
+        notify_telegram(yt_id, copy, moments, publish_utc, social_status, actual_privacy)
+    except Exception as e:
+        print(f"WARNING: Upload & history selesai, tetapi laporan Telegram gagal: {e}")
+
     print("Selesai sepenuhnya!")
 
 
