@@ -58,7 +58,14 @@ jobs:
               print("::error::YT_COOKIES tidak tampak seperti format Netscape cookies.txt (cek karakter tab).")
               sys.exit(1)
 
-          auth_names = {"LOGIN_INFO", "SAPISID", "__Secure-1PSID", "__Secure-3PSID"}
+          auth_names = {
+              "LOGIN_INFO",
+              "SAPISID",
+              "__Secure-1PSID",
+              "__Secure-3PSID",
+              "__Secure-1PSIDTS",
+              "__Secure-3PSIDTS",
+          }
           found_names = set()
           for line in cookie_lines:
               parts = line.split("\t")
@@ -68,6 +75,19 @@ jobs:
           if not found_names:
               print("::warning::Cookie login YouTube tidak ditemukan; pastikan ekspor dilakukan saat sudah login.")
           EOF
+
+      - name: Siapkan cookies.txt & Catat Hash Awal
+        env:
+          YT_COOKIES: ${{ secrets.YT_COOKIES }}
+        run: |
+          python - << 'EOF'
+          import os
+
+          raw = os.environ.get("YT_COOKIES", "").replace("\r\n", "\n").strip() + "\n"
+          with open("cookies.txt", "w", encoding="utf-8", newline="\n") as f:
+              f.write(raw)
+          EOF
+          sha256sum cookies.txt > .cookies_before.sha256
 
       - name: Run MLBB Shorts Bot
         env:
@@ -89,10 +109,6 @@ jobs:
           command -v node >/dev/null && node --version || echo "WARNING: Node.js tidak ditemukan"
           python -u bot.py
 
-      - name: Cleanup Cookies File
-        if: always()
-        run: rm -f cookies.txt
-
       - name: Save Updated history.json
         run: |
           git config user.name "github-actions[bot]"
@@ -100,3 +116,33 @@ jobs:
           git add history.json
           git diff --staged --quiet || git commit -m "Update history.json [skip ci]"
           git push
+
+      - name: Simpan ulang YT_COOKIES jika diperbarui YouTube
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::Secret GH_PAT belum diset, skip update YT_COOKIES."
+            exit 0
+          fi
+          if [ -f .cookies_ok ] && [ -s cookies.txt ]; then
+            if grep -q "youtube.com" cookies.txt && grep -qE "SAPISID|__Secure-1PSID" cookies.txt; then
+              OLD_HASH=$(cat .cookies_before.sha256 2>/dev/null || true)
+              NEW_HASH=$(sha256sum cookies.txt)
+              if [ "$OLD_HASH" != "$NEW_HASH" ]; then
+                gh secret set YT_COOKIES --repo "${{ github.repository }}" < cookies.txt
+                echo "INFO: YT_COOKIES diperbarui otomatis."
+              else
+                echo "INFO: cookies.txt tidak berubah, skip update secret."
+              fi
+            else
+              echo "WARNING: cookies.txt tidak valid, skip update secret."
+            fi
+          else
+            echo "INFO: Download belum sukses (.cookies_ok tidak ada), YT_COOKIES tidak ditimpa."
+          fi
+
+      - name: Cleanup Cookies File
+        if: always()
+        run: rm -f cookies.txt .cookies_before.sha256 .cookies_ok
