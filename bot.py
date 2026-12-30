@@ -43,6 +43,7 @@ CLIP_MIN_DUR = 22           # Durasi minimal per klip (detik)
 CLIP_MAX_DUR = 28           # Durasi maksimal per klip (total 3 klip = 66-84 detik)
 MIN_GAP_SEC = 45            # Jarak minimal antar klip
 KEYWORDS = {"SAVAGE": 4, "MANIAC": 3, "TRIPLE KILL": 2, "LEGENDARY": 1}
+YT_AUTH_COOKIE_NAMES = {"LOGIN_INFO", "SAPISID", "__Secure-1PSID", "__Secure-3PSID"}
 
 
 def load_json(path):
@@ -63,6 +64,77 @@ def escape_ffmpeg_text(text):
         .replace('"', "")
         .replace("%", "\\%")
     )
+
+
+def send_telegram_alert(message):
+    if not (TG_BOT_TOKEN and TG_CHAT_ID):
+        return
+    try:
+        res = requests.post(
+            f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendMessage",
+            json={"chat_id": TG_CHAT_ID, "text": message},
+            timeout=15,
+        )
+        print(f"Alert Telegram status: {res.status_code}")
+    except Exception as e:
+        print(f"Gagal mengirim alert Telegram: {e}")
+
+
+def prepare_cookies_file(path="cookies.txt"):
+    if not YT_COOKIES or not YT_COOKIES.strip():
+        print("WARNING: YT_COOKIES kosong; yt-dlp akan berjalan tanpa cookie.")
+        return None
+
+    cleaned = (
+        YT_COOKIES.lstrip("\ufeff")
+        .replace("\r\n", "\n")
+        .replace("\r", "\n")
+        .strip()
+    )
+    lines = cleaned.splitlines()
+    first_line = lines[0].strip() if lines else ""
+    has_header = first_line.startswith("#") and "Cookie File" in first_line
+
+    if not has_header:
+        cleaned = "# Netscape HTTP Cookie File\n" + cleaned
+        lines = cleaned.splitlines()
+        print("INFO: Header Netscape tidak ditemukan; ditambahkan otomatis ke cookies.txt.")
+
+    cookie_lines = [
+        line for line in lines
+        if line.strip() and (not line.startswith("#") or line.startswith("#HttpOnly_"))
+    ]
+    valid_rows = [line for line in cookie_lines if line.count("\t") >= 6]
+
+    if not valid_rows:
+        msg = (
+            "⚠️ Bot MLBB gagal di [2/8]: format YT_COOKIES tidak valid "
+            "(tidak ditemukan baris format Netscape bertab minimal 7 kolom). "
+            "Ekspor ulang cookies.txt dan perbarui GitHub Secret YT_COOKIES."
+        )
+        send_telegram_alert(msg)
+        raise RuntimeError(msg)
+
+    found_auth = set()
+    for line in valid_rows:
+        parts = line.split("\t")
+        if len(parts) >= 7 and "youtube.com" in parts[0] and parts[5] in YT_AUTH_COOKIE_NAMES:
+            found_auth.add(parts[5])
+
+    print(
+        f"INFO: cookies.txt siap ({len(valid_rows)} baris valid, "
+        f"cookie sesi YouTube: {sorted(found_auth) if found_auth else 'tidak ada'})."
+    )
+    if not found_auth:
+        print(
+            "WARNING: Cookie login YouTube tidak terdeteksi di YT_COOKIES. "
+            "Pastikan ekspor dilakukan saat sudah login ke YouTube."
+        )
+
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(cleaned + "\n")
+
+    return path
 
 
 # 0. RANDOM DELAY JAM UPLOAD (DILEWATI JIKA TES MANUAL WORKFLOW_DISPATCH)
@@ -107,26 +179,85 @@ def pick_source_video(history):
     return chosen
 
 
-def download_video(video_id, out_path="source.mp4"):
+def download_video(video_id, out_path="source.mp4", video_title=""):
     print("[2/8] Mengunduh video sumber kualitas terbaik...")
     url = f"https://www.youtube.com/watch?v={video_id}"
-    cmd = [
-        "yt-dlp",
-        "--js-runtimes", "node",
-        "--remote-components", "ejs:github",
-        "-f", "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
-        "--merge-output-format", "mp4",
-        "-o", out_path,
-        "--force-overwrites",
-    ]
-    if YT_COOKIES:
-        with open("cookies.txt", "w", encoding="utf-8") as f:
-            f.write(YT_COOKIES)
-        cmd += ["--cookies", "cookies.txt"]
+    cookies_path = None
 
-    cmd.append(url)
-    subprocess.run(cmd, check=True)
-    return out_path
+    try:
+        cookies_path = prepare_cookies_file("cookies.txt")
+        cmd = [
+            "yt-dlp",
+            "--js-runtimes", "node",
+            "--remote-components", "ejs:github",
+            "-f", "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
+            "--merge-output-format", "mp4",
+            "-o", out_path,
+            "--force-overwrites",
+        ]
+        if cookies_path:
+            cmd += ["--cookies", cookies_path]
+        cmd.append(url)
+
+        output_lines = []
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+        )
+        if proc.stdout:
+            for line in proc.stdout:
+                print(line, end="", flush=True)
+                output_lines.append(line)
+        proc.wait()
+
+        if proc.returncode != 0:
+            combined = "".join(output_lines).lower()
+            label_video = f"{video_title} ({video_id})" if video_title else video_id
+
+            if "cookies are no longer valid" in combined:
+                msg = (
+                    f"⚠️ Bot MLBB gagal di [2/8] saat mengunduh {label_video}:\n"
+                    "YT_COOKIES sudah expired atau di-rotate YouTube.\n"
+                    "Solusi: ekspor ulang cookies.txt dari mode Incognito (youtube.com/robots.txt) "
+                    "lalu perbarui GitHub Secret YT_COOKIES."
+                )
+                send_telegram_alert(msg)
+                raise RuntimeError(msg)
+
+            if "sign in to confirm" in combined:
+                msg = (
+                    f"⚠️ Bot MLBB gagal di [2/8] saat mengunduh {label_video}:\n"
+                    "Terkena blokir bot YouTube (Sign in to confirm you're not a bot).\n"
+                    "Cek validitas YT_COOKIES di GitHub Secrets atau pertimbangkan "
+                    "self-hosted runner / proxy residential."
+                )
+                send_telegram_alert(msg)
+                raise RuntimeError(msg)
+
+            msg = (
+                f"⚠️ Bot MLBB gagal di [2/8] saat mengunduh {label_video}: "
+                f"yt-dlp exit code {proc.returncode}."
+            )
+            send_telegram_alert(msg)
+            raise RuntimeError(msg)
+
+        if not os.path.exists(out_path) or os.path.getsize(out_path) == 0:
+            msg = f"⚠️ Bot MLBB gagal di [2/8]: file {out_path} tidak terbentuk atau kosong."
+            send_telegram_alert(msg)
+            raise FileNotFoundError(msg)
+
+        return out_path
+    finally:
+        if cookies_path and os.path.exists(cookies_path):
+            try:
+                os.remove(cookies_path)
+            except OSError:
+                pass
 
 
 # 2. DETEKSI MOMEN HYBRID (OCR + FALLBACK AUDIO SPIKE) + DURASI KLIP ACAK
@@ -489,7 +620,7 @@ def cross_post_socials(video_file, copy, video_id):
         "FB Page": post_to_fb_page(video_file, caption, yt_url),
     }
 
-# 8. NOTIFIKASI TELEGRAM
+
 # 8. NOTIFIKASI TELEGRAM
 def notify_telegram(video_id, copy, moments, publish_time_utc, social_status):
     print("[8/8] Mengirim laporan review ke Telegram...")
@@ -534,11 +665,12 @@ def notify_telegram(video_id, copy, moments, publish_time_utc, social_status):
     print(f"Telegram status: {res.status_code} | Response: {res.text}")
     res.raise_for_status()
 
+
 def main():
     apply_random_delay()
     history = load_json(HISTORY_FILE)
     source = pick_source_video(history)
-    video_path = download_video(source["id"])
+    video_path = download_video(source["id"], video_title=source["title"])
     moments = detect_moments(video_path, cycle=history.get("cycle", 1))
     copy = generate_copywriting(source["title"], moments, history)
     vo_path = asyncio.run(create_voiceover(copy["vo_intro"]))
@@ -562,6 +694,7 @@ def main():
     history["recent_comments"] = (history.get("recent_comments", []) + [copy["first_comment"]])[-10:]
     save_json(HISTORY_FILE, history)
     print("Selesai sepenuhnya!")
-    
+
+
 if __name__ == "__main__":
     main()
