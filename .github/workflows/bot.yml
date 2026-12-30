@@ -5,9 +5,11 @@ on:
     # 05:00, 08:00, 11:00, 14:00, 17:00, 20:00 WIB (UTC+7)
     - cron: '0 22,1,4,7,10,13 * * *'
   workflow_dispatch:
+
 concurrency:
   group: mlbb-shorts-bot
   cancel-in-progress: false
+
 permissions:
   contents: write
 
@@ -91,6 +93,34 @@ jobs:
           EOF
           sha256sum cookies.txt > .cookies_before.sha256
 
+      - name: Setup Cloudflare WARP Proxy (Gratis)
+        run: |
+          curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | sudo gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/cloudflare-client.list
+          sudo apt-get update && sudo apt-get install -y cloudflare-warp
+          for i in $(seq 1 10); do
+            if warp-cli --accept-tos registration new; then
+              break
+            fi
+            sleep 2
+          done
+          warp-cli --accept-tos mode proxy
+          warp-cli --accept-tos connect
+          WARP_OK=0
+          for i in $(seq 1 10); do
+            TRACE=$(curl -fsS --max-time 5 --socks5-hostname 127.0.0.1:40000 https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null || true)
+            if echo "$TRACE" | grep -qE "^warp=(on|plus)"; then
+              echo "$TRACE" | grep -E "^(ip|warp|loc)="
+              WARP_OK=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$WARP_OK" -ne 1 ]; then
+            echo "::error::Cloudflare WARP proxy gagal terhubung."
+            exit 1
+          fi
+
       - name: Run MLBB Shorts Bot
         env:
           YT_CHANNEL_ID: ${{ secrets.YT_CHANNEL_ID }}
@@ -107,6 +137,7 @@ jobs:
           FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
           FB_ACCESS_TOKEN: ${{ secrets.FB_ACCESS_TOKEN }}
           YT_COOKIES: ${{ secrets.YT_COOKIES }}
+          YT_PROXY: socks5h://127.0.0.1:40000
         run: |
           command -v node >/dev/null && node --version || echo "WARNING: Node.js tidak ditemukan"
           python -u bot.py
